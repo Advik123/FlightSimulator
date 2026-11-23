@@ -1,0 +1,207 @@
+"""Headless tests for f22sim.flight (JSBSim integration)."""
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from f22sim.flight import FlightModel
+from f22sim.types import AircraftState, ControlInputs
+
+ORIGIN = (36.2364, -115.0343)
+
+
+class _StubFrame:
+    """Flat-earth stand-in for geo.LocalFrame (test only)."""
+
+    def __init__(self, lat0: float, lon0: float) -> None:
+        self.lat0, self.lon0 = lat0, lon0
+
+    def to_local(self, lat: float, lon: float) -> tuple[float, float]:
+        y = (lat - self.lat0) * 111_320.0
+        x = (lon - self.lon0) * 111_320.0 * math.cos(math.radians(self.lat0))
+        return x, y
+
+    def to_latlon(self, x: float, y: float) -> tuple[float, float]:
+        return (
+            self.lat0 + y / 111_320.0,
+            self.lon0 + x / (111_320.0 * math.cos(math.radians(self.lat0))),
+        )
+
+
+def _make(terrain=lambda x, y: 600.0, cfg=None) -> FlightModel:
+    return FlightModel(cfg or {"flight": {"jsbsim_model": "f22", "rate_hz": 120}},
+                       _StubFrame(*ORIGIN), terrain)
+
+
+def _run(model: FlightModel, seconds: float, controls: ControlInputs, dt: float = 1 / 60):
+    state = None
+    for _ in range(int(seconds / dt)):
+        state = model.step(dt, controls)
+    return state
+
+
+def _finite_state(s: AircraftState) -> bool:
+    return all(math.isfinite(v) for v in vars(s).values() if isinstance(v, float))
+
+
+@pytest.fixture(scope="module")
+def airborne():
+    model = _make()
+    start = model.reset(*ORIGIN, 3000.0, 90.0, 250.0, False)
+    ctl = ControlInputs(throttle=model.trim_throttle, gear_down=False)
+    samples = [start]
+    for _ in range(30):
+        samples.append(_run(model, 1.0, ctl))
+    return model, start, samples
+
+
+def test_loads_f22_from_bundled_data():
+    model = _make()
+    assert model.model_name_used == "f22"
+    assert model.model_source == "bundled"
+
+
+def test_unknown_model_falls_back_to_f16():
+    model = _make(cfg={"flight": {"jsbsim_model": "does-not-exist"}})
+    assert model.model_name_used == "f16"
+    state = model.reset(*ORIGIN, 3000.0, 0.0, 250.0, False)
+    assert _finite_state(state)
+
+
+def test_step_before_reset_raises():
+    with pytest.raises(RuntimeError):
+        _make().step(0.016, ControlInputs())
+
+
+def test_airborne_reset_state(airborne):
+    _, start, _ = airborne
+    assert not start.on_ground
+    assert start.gear_pos == 0.0
+    assert start.ias_kts == pytest.approx(250.0, abs=3.0)
+    assert start.alt_msl_m == pytest.approx(3000.0, abs=5.0)
+    assert start.heading_deg == pytest.approx(90.0, abs=1.0)
+    assert start.lat_deg == pytest.approx(ORIGIN[0], abs=1e-3)
+    assert abs(start.x_m) < 50.0 and abs(start.y_m) < 50.0
+
+
+def test_airborne_30s_neutral_stays_sane(airborne):
+    _, start, samples = airborne
+    assert all(_finite_state(s) for s in samples)
+    last = samples[-1]
+    assert last.sim_time_s == pytest.approx(30.0, abs=0.1)
+    assert not last.on_ground
+    assert abs(last.alt_msl_m - start.alt_msl_m) < 400.0
+    assert 180.0 < last.ias_kts < 330.0
+    assert abs(last.roll_deg) < 10.0
+    assert abs(last.pitch_deg) < 20.0
+    assert abs(last.heading_deg - 90.0) < 10.0
+    assert 0.5 < min(s.g_load for s in samples) and max(s.g_load for s in samples) < 2.0
+    assert last.x_m > 3000.0  # flying east at ~250 kts for 30 s
+
+
+def test_airborne_surfaces_in_range(airborne):
+    _, _, samples = airborne
+    for s in samples:
+        for name in ("elevator", "aileron_left", "aileron_right", "flaperon_left",
+                     "flaperon_right", "rudder", "nozzle_pitch"):
+            assert -1.0 <= getattr(s, name) <= 1.0
+        assert 0.0 <= s.lef <= 1.0 and 0.0 <= s.speedbrake <= 1.0
+        assert 0.0 <= s.throttle_pos <= 1.0
+
+
+def test_ground_reset_on_terrain():
+    model = _make(terrain=lambda x, y: 650.0)
+    s = model.reset(*ORIGIN, 650.0, 180.0, 0.0, True)
+    assert s.on_ground and s.gear_pos == 1.0
+    assert s.alt_agl_m < 1.0
+    assert s.alt_msl_m == pytest.approx(650.0 + model.cg_height_m, abs=1.0)
+    assert 1.0 < model.cg_height_m < 4.0
+    assert s.ias_kts < 5.0
+    s = _run(model, 5.0, ControlInputs(throttle=0.0, brakes=1.0))
+    assert s.on_ground and s.alt_agl_m < 1.0
+    assert s.tas_mps < 3.0
+    assert abs(s.pitch_deg) < 8.0 and abs(s.roll_deg) < 3.0
+    assert s.g_load == pytest.approx(1.0, abs=0.5)
+
+
+def test_ground_engines_running_and_takeoff_roll_accelerates():
+    model = _make()
+    model.reset(*ORIGIN, 600.0, 90.0, 0.0, True)
+    s = _run(model, 8.0, ControlInputs(throttle=1.0, afterburner=True))
+    assert s.tas_mps > 30.0
+    assert s.throttle_pos == pytest.approx(1.0, abs=0.01)
+    assert s.x_m > 50.0
+
+
+def test_terrain_elevation_fed_to_jsbsim_each_step():
+    heights = {"v": 600.0}
+    model = _make(terrain=lambda x, y: heights["v"])
+    model.reset(*ORIGIN, 600.0, 0.0, 0.0, True)
+    heights["v"] = 650.0
+    model.step(1 / 60, ControlInputs())
+    assert model._fdm["position/terrain-elevation-asl-ft"] == pytest.approx(650.0 / 0.3048, rel=1e-4)
+
+
+@pytest.mark.parametrize("field,value,attr,sign", [
+    ("roll", 0.5, "roll_deg", 1.0),
+    ("pitch", 0.5, "pitch_deg", 1.0),
+])
+def test_control_directions(field, value, attr, sign):
+    model = _make()
+    model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
+    base = ControlInputs(throttle=model.trim_throttle, gear_down=False)
+    ref = _run(model, 1.0, base)
+    model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
+    ctl = ControlInputs(throttle=model.trim_throttle, gear_down=False, **{field: value})
+    out = _run(model, 1.0, ctl)
+    assert sign * (getattr(out, attr) - getattr(ref, attr)) > 3.0
+    if field == "roll":
+        assert out.aileron_right > out.aileron_left   # right TE up, left TE down
+    if field == "pitch":
+        assert out.elevator > ref.elevator
+
+
+def test_yaw_right_turns_right_in_air():
+    model = _make()
+    model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
+    ctl = ControlInputs(throttle=model.trim_throttle, gear_down=False, yaw=0.5)
+    s = _run(model, 1.0, ctl)
+    assert s.heading_deg > 90.5
+    assert s.rudder > 0.0
+
+
+def test_speedbrake_and_gear_commands():
+    model = _make()
+    model.reset(*ORIGIN, 3000.0, 90.0, 200.0, False)
+    s = _run(model, 4.0, ControlInputs(throttle=model.trim_throttle, gear_down=False, speedbrake=1.0))
+    assert s.speedbrake > 0.9
+    s = _run(model, 12.0, ControlInputs(throttle=model.trim_throttle, gear_down=True))
+    assert s.gear_pos > 0.9
+
+
+def test_paused_does_not_advance():
+    model = _make()
+    s0 = model.reset(*ORIGIN, 3000.0, 90.0, 250.0, False)
+    s1 = model.step(0.05, ControlInputs(paused=True))
+    assert s1.sim_time_s == s0.sim_time_s == 0.0
+
+
+def test_large_dt_is_clamped_and_substepped():
+    model = _make()
+    model.reset(*ORIGIN, 3000.0, 90.0, 250.0, False)
+    s = model.step(5.0, ControlInputs(throttle=model.trim_throttle, gear_down=False))
+    assert 0.05 <= s.sim_time_s <= 0.12
+    s2 = model.step(float("nan"), ControlInputs())
+    assert s2.sim_time_s == s.sim_time_s
+
+
+def test_crash_into_terrain_is_clamped():
+    ground = {"v": 100.0}
+    model = _make(terrain=lambda x, y: ground["v"])
+    model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
+    ground["v"] = 3100.0
+    s = _run(model, 2.0, ControlInputs(throttle=0.8, gear_down=False))
+    assert s.on_ground
+    assert s.alt_msl_m >= 3100.0 - 1.0
+    assert _finite_state(s)

@@ -1,0 +1,34 @@
+# F-22 flight simulator configuration. Every key is optional.
+
+[location]
+name = "Nellis AFB, NV"
+origin_lat = 36.236
+origin_lon = -115.034
+dem_path = "data/sample_dem.tif"
+
+[start]
+# lat/lon default to the location origin when omitted.
+# lat = 36.236
+# lon = -115.034
+alt_msl_m = 1500.0
+heading_deg = 210.0   # Nellis runway 21 heading
+speed_kts = 250.0
+on_runway = true     # true: start on the ground at the origin, engines idle
+
+[graphics]
+width = 1600
+height = 900
+fullscreen = false
+terrain_size_m = 60000
+view_distance_m = 30000
+
+[flight]
+jsbsim_model = "f22"
+rate_hz = 120
+
+[input]
+joystick = true
+mouse_flight = false
+
+[model]
+glb_path = "F-22 Model/F22_Raptor_v3.glb"

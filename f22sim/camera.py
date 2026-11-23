@@ -1,0 +1,146 @@
+"""Chase / cockpit / orbit camera rig.
+
+``CameraRig.update(dt, state)`` expects the aircraft root to already be
+posed for ``state``; only ``state`` attributes ``x_m, y_m, z_m, heading_deg,
+pitch_deg`` are read, so any duck-typed object works in tests.
+"""
+from __future__ import annotations
+
+import math
+
+from panda3d.core import MouseButton, NodePath, Point3, Vec3
+
+MODES = ("chase", "cockpit", "orbit")
+
+CHASE_DISTANCE_M = 34.0
+CHASE_HEIGHT_M = 8.0
+CHASE_LOOK_AHEAD_M = 60.0
+CHASE_TAU_S = 0.18
+SNAP_DISTANCE_M = 250.0
+COCKPIT_EYE = Point3(0.0, 2.3, 2.72)
+ORBIT_MIN_M = 12.0
+ORBIT_MAX_M = 200.0
+ORBIT_SENSITIVITY = 160.0
+NEAR_CHASE_M = 1.0
+NEAR_COCKPIT_M = 0.15
+
+
+def smoothing_alpha(dt: float, tau: float) -> float:
+    """Frame-rate independent exponential smoothing factor in [0, 1]."""
+    if dt <= 0.0:
+        return 0.0
+    return 1.0 - math.exp(-dt / tau)
+
+
+def forward_vector(heading_deg: float, pitch_deg: float) -> Vec3:
+    """Unit nose direction in the local ENU frame (X east, Y north, Z up)."""
+    h, p = math.radians(heading_deg), math.radians(pitch_deg)
+    return Vec3(math.sin(h) * math.cos(p), math.cos(h) * math.cos(p), math.sin(p))
+
+
+class CameraRig:
+    """Owns ``base.camera`` and positions it according to the active mode."""
+
+    def __init__(self, base, aircraft_root: NodePath, mode: str = "chase",
+                 hide_canopy_in_cockpit: bool = False) -> None:
+        self.base = base
+        self.aircraft_root = aircraft_root
+        self.hide_canopy_in_cockpit = hide_canopy_in_cockpit
+        self.cam: NodePath = base.camera
+        self._cockpit_mount = aircraft_root.attach_new_node("CockpitMount")
+        self._cockpit_mount.set_pos(COCKPIT_EYE)
+        self._canopy = aircraft_root.find("**/Canopy")
+        self._chase_pos = Point3(0, 0, 0)
+        self._chase_ready = False
+        self._orbit_heading = 150.0
+        self._orbit_pitch = 15.0
+        self._orbit_distance = 45.0
+        self._last_mouse: tuple[float, float] | None = None
+        self.mode = mode
+        self.set_mode(mode)
+
+    def set_mode(self, mode: str) -> None:
+        """Switch camera mode; raises ``ValueError`` for unknown names."""
+        if mode not in MODES:
+            raise ValueError(f"unknown camera mode {mode!r}; expected one of {MODES}")
+        self.mode = mode
+        self._chase_ready = False
+        self._last_mouse = None
+        if mode == "cockpit":
+            self.cam.reparent_to(self._cockpit_mount)
+            self.cam.set_pos_hpr(0, 0, 0, 0, 0, 0)
+            self._set_near(NEAR_COCKPIT_M)
+            if self.hide_canopy_in_cockpit and not self._canopy.is_empty():
+                self._canopy.hide()
+        else:
+            self.cam.reparent_to(self.base.render)
+            self._set_near(NEAR_CHASE_M)
+            if not self._canopy.is_empty():
+                self._canopy.show()
+
+    def cycle_mode(self) -> str:
+        """Advance to the next mode and return its name."""
+        nxt = MODES[(MODES.index(self.mode) + 1) % len(MODES)]
+        self.set_mode(nxt)
+        return nxt
+
+    def _set_near(self, near: float) -> None:
+        lens = self.base.camLens
+        lens.set_near(near)
+
+    def orbit_drag(self, dx: float, dy: float) -> None:
+        """Rotate the orbit camera by normalized mouse deltas."""
+        self._orbit_heading = (self._orbit_heading - dx * ORBIT_SENSITIVITY) % 360.0
+        self._orbit_pitch = max(-85.0, min(85.0, self._orbit_pitch - dy * ORBIT_SENSITIVITY))
+
+    def orbit_zoom(self, factor: float) -> None:
+        """Multiply the orbit radius by ``factor`` (clamped)."""
+        self._orbit_distance = max(ORBIT_MIN_M, min(ORBIT_MAX_M, self._orbit_distance * factor))
+
+    def _poll_mouse(self) -> None:
+        mw = getattr(self.base, "mouseWatcherNode", None)
+        if mw is None or not mw.has_mouse():
+            self._last_mouse = None
+            return
+        cur = (mw.get_mouse_x(), mw.get_mouse_y())
+        if mw.is_button_down(MouseButton.one()) and self._last_mouse is not None:
+            self.orbit_drag(cur[0] - self._last_mouse[0], cur[1] - self._last_mouse[1])
+        if mw.is_button_down(MouseButton.wheel_up()):
+            self.orbit_zoom(0.97)
+        if mw.is_button_down(MouseButton.wheel_down()):
+            self.orbit_zoom(1.03)
+        self._last_mouse = cur
+
+    def update(self, dt: float, state) -> None:
+        """Position the camera for the current frame."""
+        pos = Point3(state.x_m, state.y_m, state.z_m)
+        if self.mode == "chase":
+            self._update_chase(dt, pos, state)
+        elif self.mode == "orbit":
+            self._poll_mouse()
+            self._update_orbit(pos)
+        # cockpit: camera is parented to the aircraft, nothing to do.
+
+    def _update_chase(self, dt: float, pos: Point3, state) -> None:
+        fwd = forward_vector(state.heading_deg, state.pitch_deg * 0.5)
+        desired = pos - fwd * CHASE_DISTANCE_M + Vec3(0, 0, CHASE_HEIGHT_M)
+        if not self._chase_ready or (desired - self._chase_pos).length() > SNAP_DISTANCE_M:
+            self._chase_pos = Point3(desired)
+            self._chase_ready = True
+        else:
+            a = smoothing_alpha(dt, CHASE_TAU_S)
+            self._chase_pos = self._chase_pos + (desired - self._chase_pos) * a
+        look_at = pos + forward_vector(state.heading_deg, state.pitch_deg) * CHASE_LOOK_AHEAD_M
+        self.cam.set_pos(self._chase_pos)
+        self.cam.look_at(look_at, Vec3(0, 0, 1))
+
+    def _update_orbit(self, pos: Point3) -> None:
+        h, p = math.radians(self._orbit_heading), math.radians(self._orbit_pitch)
+        offset = Vec3(math.sin(h) * math.cos(p), math.cos(h) * math.cos(p), math.sin(p))
+        self.cam.set_pos(pos + offset * self._orbit_distance)
+        self.cam.look_at(pos + Vec3(0, 0, 2.5), Vec3(0, 0, 1))
+
+    @property
+    def chase_position(self) -> Point3:
+        """Current smoothed chase camera position (for tests/inspection)."""
+        return Point3(self._chase_pos)
