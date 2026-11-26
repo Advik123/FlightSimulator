@@ -103,9 +103,12 @@ def test_loaded_dem_is_north_up_oriented(tilted_dem, frame):
 
 
 def test_real_sample_dem_if_present(frame):
-    path = ROOT / "data" / "sample_dem.tif"
-    if not path.exists():
-        pytest.skip("sample DEM not generated")
+    for name in ("edwards_dem.tif", "sample_dem.tif"):
+        path = ROOT / "data" / name
+        if path.exists():
+            break
+    else:
+        pytest.skip("repo DEM (edwards_dem.tif or sample_dem.tif) not present")
     hf = load_heightfield(path, frame)
     assert 0 < hf.height_at(0, 0) < 4000
     assert hf.nx > 100 and hf.ny > 100
@@ -202,8 +205,17 @@ def test_runway_node_present_and_aligned(base, tilted_dem, frame):
     t = Terrain(base, cfg, frame)
     p_end = base.render.get_relative_point(t.runway_node, (0, 500, 0))
     assert p_end[0] == pytest.approx(500.0, abs=1e-3) and p_end[1] == pytest.approx(0.0, abs=1e-3)
-    assert p_end[2] == pytest.approx(t.elevation_at_origin, abs=1e-3)
+    assert p_end[2] == pytest.approx(t.elevation_at_origin + 0.55, abs=1e-2)
     t.node.remove_node()
+
+
+def test_runway_texture_material_exists():
+    from f22sim.shaders.material import RUNWAY_PATH, runway_texture
+
+    tex = runway_texture()
+    assert tex is not None
+    assert RUNWAY_PATH.is_file()
+    assert RUNWAY_PATH.stat().st_size > 256
 
 
 def test_runway_can_be_disabled(base, tilted_dem, frame):
@@ -225,5 +237,31 @@ def test_missing_dem_falls_back_to_procedural(base, frame, tmp_path):
 def test_shader_backend_constructs(base, tilted_dem, frame):
     t = Terrain(base, _config(str(tilted_dem[0]), terrain_backend="shader"), frame)
     assert t.backend in ("shader", "geomip")
+    assert t.surface in ("splat", "imagery", "colormap")
     t.update((0.0, 0.0, 1000.0))
     t.node.remove_node()
+
+
+def test_surface_splats_without_sidecar_and_drapes_imagery(base, tilted_dem, frame):
+    from panda3d.core import Filename, PNMImage
+
+    path = tilted_dem[0]
+    side = path.with_name(path.stem + "_imagery.png")
+    side.unlink(missing_ok=True)
+    plain = Terrain(base, _config(str(path), view_distance_m=20000), frame)
+    assert plain.surface == "splat"
+    plain.node.remove_node()
+
+    image = PNMImage(8, 8)
+    image.fill(0.25, 0.45, 0.2)
+    assert image.write(Filename.from_os_specific(str(side)))
+    try:
+        draped = Terrain(base, _config(str(path), view_distance_m=20000), frame)
+        assert draped.surface == "imagery"
+        base.camera.set_pos(0, -2000, draped.elevation_at_origin + 600)
+        base.camera.look_at(0, 0, draped.elevation_at_origin)
+        draped.update(base.camera.get_pos())
+        base.graphics_engine.render_frame()
+        draped.node.remove_node()
+    finally:
+        side.unlink(missing_ok=True)

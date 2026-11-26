@@ -62,21 +62,59 @@ def test_poll_headless_real_showbase_ranges():
 def test_axes_ramp_and_center():
     mgr = make({"d"})
     first = mgr.poll(0.1).roll
-    assert 0 < first < 1
-    for _ in range(20):
+    assert 0 < first < 0.35
+    for _ in range(45):
         out = mgr.poll(0.1)
-    assert out.roll == 1.0
+    assert out.roll >= 0.85
     mgr.held = set()
-    for _ in range(20):
+    for _ in range(25):
         out = mgr.poll(0.1)
     assert out.roll == 0.0
 
 
 def test_pitch_direction_and_yaw():
-    out = settle(make({"s"}))
-    assert out.pitch == 1.0
-    out = settle(make({"up", "q"}))
-    assert out.pitch == -1.0 and out.yaw == -1.0
+    out = settle(make({"s"}), n=45)
+    assert out.pitch >= 0.55
+    out = settle(make({"up", "q"}), n=45)
+    assert out.pitch <= -0.55 and out.yaw <= -0.55
+
+
+def test_keyboard_progressive_authority():
+    mgr = make({"d"})
+    short = mgr.poll(0.15).roll
+    for _ in range(50):
+        out = mgr.poll(0.1)
+    assert short < out.roll
+
+
+def test_pitch_trim_keys():
+    mgr = make({"]"})
+    for _ in range(30):
+        out = mgr.poll(0.1)
+    assert out.pitch > 0.2
+    assert out.pitch_trim > 0.2
+
+
+def test_pitch_trim_holds_after_key_release():
+    mgr = make({"]"})
+    for _ in range(20):
+        mgr.poll(0.1)
+    held = mgr.poll(0.1).pitch_trim
+    assert held > 0.15
+    mgr.held = set()
+    out = mgr.poll(0.5)
+    assert out.pitch_trim == pytest.approx(held)
+    assert "TRIM" not in str(out) or out.pitch_trim > 0.1
+
+
+def test_separate_attack_return_rates():
+    mgr = make({"d"}, {"input": {"joystick": False, "roll_attack_rate": 0.5, "roll_return_rate": 8.0}})
+    for _ in range(20):
+        mgr.poll(0.1)
+    mgr.held = set()
+    mid = mgr.poll(0.05).roll
+    assert 0.0 < mid < 0.95
+    assert settle(mgr, n=5).roll == 0.0
 
 
 def test_throttle_held_value():

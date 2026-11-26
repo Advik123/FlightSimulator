@@ -75,6 +75,7 @@ class Hud:
         self.gtxt = self._text(self.root, "", TextNode.ARight, (-0.62, 0, -0.17), DIM_GREEN)
         self.aoa = self._text(self.root, "", TextNode.ARight, (-0.62, 0, -0.24), DIM_GREEN)
         self.thr = self._text(self.root, "", TextNode.ALeft, (0.62, 0, -0.17), DIM_GREEN)
+        self.trim = self._text(self.root, "", TextNode.ALeft, (0.62, 0, -0.24), DIM_GREEN)
         self.hdg = self._text(self.root, "", TextNode.ACenter, (0, 0, TAPE_Z + 0.09))
         self.annun = self._text(self.root, "", TextNode.ACenter, (0, 0, -0.62), WARN)
         self.pause = self._text(self.root, "", TextNode.ACenter, (0, 0, 0.5), WARN, 0.09)
@@ -270,15 +271,20 @@ class Hud:
         alt_ft = state.alt_msl_m * M_TO_FT
         self._set(self.ias, f"{state.ias_kts:4.0f}")
         self._set(self.alt, f"{alt_ft:6.0f}")
-        self._set(self.vsi, f"VS {state.vs_mps * MPS_TO_FPM:+5.0f}")
+        vs_fpm = state.vs_fpm if math.isfinite(state.vs_fpm) else state.vs_mps * MPS_TO_FPM
+        self._set(self.vsi, f"VS {vs_fpm:+5.0f}")
         self._set(self.mach, f"M {state.mach:4.2f}")
         self._set(self.gtxt, f"G {state.g_load:4.1f}")
         self._set(self.aoa, f"AOA {state.aoa_deg:4.1f}")
         ab = bool(info.get("afterburner", False)) or state.throttle_pos > 1.0
         pct = max(0.0, min(1.0, state.throttle_pos)) * 100.0
         self._set(self.thr, f"THR {pct:3.0f}%" + ("  AB" if ab else ""))
+        pt = float(info.get("pitch_trim", 0.0) or 0.0)
+        self._set(self.trim, f"TRIM {pt:+.2f}")
 
         flags = []
+        if state.crashed:
+            flags.append("CRASHED")
         if state.gear_pos > 0.5:
             flags.append("GEAR")
         if float(info.get("brakes", 0.0) or 0.0) > 0.05:

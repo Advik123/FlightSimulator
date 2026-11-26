@@ -5,6 +5,7 @@ Controls (keyboard)
 W/S or Up/Down  pitch (W/Up = nose down / stick forward, S/Down = nose up / stick back)
 A/D or Left/Right  roll left/right
 Q/E             yaw left/right
+[ / ] or Home/End  pitch trim down / up
 Shift / +       throttle up (held, ramps)
 Ctrl / -        throttle down (held, ramps)
 Tab             afterburner toggle
@@ -30,16 +31,27 @@ from .types import ControlInputs
 log = logging.getLogger(__name__)
 
 DEFAULTS: dict[str, float] = {
-    "pitch_rate": 2.5,        # axis units/s while key held
-    "roll_rate": 3.0,
-    "yaw_rate": 3.0,
-    "return_rate": 4.0,       # axis units/s returning to centre
-    "throttle_rate": 0.4,     # throttle units/s
+    "pitch_attack_rate": 1.35,
+    "pitch_return_rate": 2.0,
+    "roll_attack_rate": 1.6,
+    "roll_return_rate": 2.2,
+    "yaw_attack_rate": 1.8,
+    "yaw_return_rate": 2.4,
+    "throttle_rate": 0.4,
     "brake_rate": 4.0,
     "speedbrake_rate": 2.0,
     "deadzone": 0.08,
     "expo": 0.35,
+    "keyboard_expo": 0.45,
+    "keyboard_max_deflection": 0.6,
+    "keyboard_full_deflection_hold_s": 2.5,
+    "trim_rate": 0.35,
     "mouse_sensitivity": 1.0,
+    # Legacy aliases (config may still use these names)
+    "pitch_rate": 1.35,
+    "roll_rate": 1.6,
+    "yaw_rate": 1.8,
+    "return_rate": 2.0,
 }
 
 
@@ -90,13 +102,27 @@ class InputManager:
                     self._tune[key] = float(inp[key])
                 except (TypeError, ValueError):
                     log.warning("Ignoring invalid input setting %s=%r", key, inp[key])
+        # Map legacy single-rate names onto attack rates when explicit keys omitted
+        if "pitch_attack_rate" not in inp and "pitch_rate" in inp:
+            self._tune["pitch_attack_rate"] = self._tune["pitch_rate"]
+        if "roll_attack_rate" not in inp and "roll_rate" in inp:
+            self._tune["roll_attack_rate"] = self._tune["roll_rate"]
+        if "yaw_attack_rate" not in inp and "yaw_rate" in inp:
+            self._tune["yaw_attack_rate"] = self._tune["yaw_rate"]
+        for axis, leg in (("pitch", "pitch_return_rate"), ("roll", "roll_return_rate"), ("yaw", "yaw_return_rate")):
+            if leg not in inp and "return_rate" in inp:
+                self._tune[leg] = self._tune["return_rate"]
 
-        self._pitch = 0.0
-        self._roll = 0.0
-        self._yaw = 0.0
+        self._pitch_raw = 0.0
+        self._roll_raw = 0.0
+        self._yaw_raw = 0.0
         self._throttle = 0.0
         self._brakes = 0.0
         self._speedbrake = 0.0
+        self._pitch_trim = 0.0
+        self._pitch_hold_s = 0.0
+        self._roll_hold_s = 0.0
+        self._yaw_hold_s = 0.0
         self._afterburner = False
         self._gear_down = True
         self._speedbrake_on = False
@@ -319,6 +345,10 @@ class InputManager:
                 "right": KeyboardButton.right,
                 "shift": KeyboardButton.shift,
                 "control": KeyboardButton.control,
+                "home": KeyboardButton.home,
+                "end": KeyboardButton.end,
+                "[": KeyboardButton.asciiKey("["),
+                "]": KeyboardButton.asciiKey("]"),
             }
             handle = specials[name]() if name in specials else KeyboardButton.asciiKey(name)
             self._key_cache[name] = handle
@@ -339,6 +369,31 @@ class InputManager:
 
     def _axis_target(self, neg: bool, pos: bool) -> float:
         return float(pos) - float(neg)
+
+    def _keyboard_axis(
+        self,
+        raw: float,
+        target: float,
+        attack_rate: float,
+        return_rate: float,
+        hold_s: float,
+        dt: float,
+        expo: float,
+        max_defl: float,
+        full_hold_s: float,
+    ) -> tuple[float, float, float]:
+        """Ramp keyboard axis, track hold time, apply progressive max + expo."""
+        if target != 0.0:
+            hold_s = min(full_hold_s * 2.0, hold_s + dt)
+            rate = attack_rate
+        else:
+            hold_s = 0.0
+            rate = return_rate
+        raw = approach(raw, target, rate, dt)
+        blend = clamp(hold_s / full_hold_s, 0.0, 1.0) if target != 0.0 else 0.0
+        cap = max_defl + (1.0 - max_defl) * blend
+        shaped = shape_axis(raw, 0.0, expo) * cap
+        return raw, shaped, hold_s
 
     def _mouse_axes(self) -> Optional[tuple[float, float]]:
         watcher = getattr(self.base, "mouseWatcherNode", None)
@@ -361,20 +416,33 @@ class InputManager:
         dt = clamp(dt, 0.0, 0.25)
         t = self._tune
 
-        # Key bindings: W/Up pushes the stick forward (nose down) per convention.
         pitch_t = self._axis_target(self._any("w", "up"), self._any("s", "down"))
         roll_t = self._axis_target(self._any("a", "left"), self._any("d", "right"))
         yaw_t = self._axis_target(self._any("q"), self._any("e"))
-        # Flight-sim convention: pitch +1 = stick back (nose up) = S/Down.
         keys_active = (pitch_t, roll_t, yaw_t) != (0.0, 0.0, 0.0)
 
-        def ramp(cur: float, target: float, rate: float) -> float:
-            speed = rate if target != 0.0 else t["return_rate"]
-            return approach(cur, target, speed, dt)
+        k_expo = t["keyboard_expo"]
+        k_max = clamp(t["keyboard_max_deflection"], 0.2, 1.0)
+        k_hold = max(0.5, t["keyboard_full_deflection_hold_s"])
 
-        self._pitch = ramp(self._pitch, pitch_t, t["pitch_rate"])
-        self._roll = ramp(self._roll, roll_t, t["roll_rate"])
-        self._yaw = ramp(self._yaw, yaw_t, t["yaw_rate"])
+        self._pitch_raw, pitch, self._pitch_hold_s = self._keyboard_axis(
+            self._pitch_raw, pitch_t, t["pitch_attack_rate"], t["pitch_return_rate"],
+            self._pitch_hold_s, dt, k_expo, k_max, k_hold,
+        )
+        self._roll_raw, roll, self._roll_hold_s = self._keyboard_axis(
+            self._roll_raw, roll_t, t["roll_attack_rate"], t["roll_return_rate"],
+            self._roll_hold_s, dt, k_expo, k_max, k_hold,
+        )
+        self._yaw_raw, yaw, self._yaw_hold_s = self._keyboard_axis(
+            self._yaw_raw, yaw_t, t["yaw_attack_rate"], t["yaw_return_rate"],
+            self._yaw_hold_s, dt, k_expo, k_max, k_hold,
+        )
+
+        trim_rate = t["trim_rate"] * dt
+        if self._any("]", "end"):
+            self._pitch_trim = clamp(self._pitch_trim + trim_rate, -1.0, 1.0)
+        if self._any("[", "home"):
+            self._pitch_trim = clamp(self._pitch_trim - trim_rate, -1.0, 1.0)
 
         up = self._any("shift", "+", "=")
         down = self._any("control", "-")
@@ -390,7 +458,7 @@ class InputManager:
             self._speedbrake, 1.0 if self._speedbrake_on else 0.0, t["speedbrake_rate"], dt
         )
 
-        pitch, roll, yaw = self._pitch, self._roll, self._yaw
+        pitch, roll, yaw = pitch, roll, yaw
         if js is not None:
             if "throttle" in js:
                 self._throttle = js["throttle"]
@@ -409,9 +477,11 @@ class InputManager:
             roll = roll if abs(roll) > 1e-6 else shape_axis(mx, 0.02, t["expo"])
             pitch = pitch if abs(pitch) > 1e-6 else shape_axis(my, 0.02, t["expo"])
 
+        pitch = clamp(pitch + self._pitch_trim, -1.0, 1.0)
+
         reset, self._reset = self._reset, False
         return ControlInputs(
-            pitch=clamp(pitch, -1.0, 1.0),
+            pitch=pitch,
             roll=clamp(roll, -1.0, 1.0),
             yaw=clamp(yaw, -1.0, 1.0),
             throttle=self._throttle,
@@ -419,6 +489,7 @@ class InputManager:
             gear_down=self._gear_down,
             brakes=clamp(self._brakes, 0.0, 1.0),
             speedbrake=clamp(self._speedbrake, 0.0, 1.0),
+            pitch_trim=self._pitch_trim,
             paused=self._paused,
             reset=reset,
         )

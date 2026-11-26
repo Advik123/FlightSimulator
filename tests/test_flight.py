@@ -196,12 +196,115 @@ def test_large_dt_is_clamped_and_substepped():
     assert s2.sim_time_s == s.sim_time_s
 
 
+def test_high_speed_pull_pitch_and_g_bounded():
+    model = _make()
+    model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
+    ctl = ControlInputs(throttle=1.0, afterburner=True, pitch=0.5, gear_down=False)
+    max_pitch, max_g = -90.0, 0.0
+    for _ in range(12 * 60):
+        s = model.step(1 / 60, ctl)
+        max_pitch = max(max_pitch, s.pitch_deg)
+        max_g = max(max_g, abs(s.g_load))
+    assert max_pitch < 84.0
+    assert max_g < 9.0
+
+
+def test_takeoff_rotation_and_climb():
+    model = _make()
+    model.reset(*ORIGIN, 600.0, 90.0, 0.0, True)
+    peak_ias = 0.0
+    for frame in range(22 * 60):
+        gear = frame < 14 * 60
+        pitch = 0.85 if frame >= 9 * 60 else 0.0
+        s = model.step(
+            1 / 60,
+            ControlInputs(throttle=1.0, afterburner=True, pitch=pitch, gear_down=gear),
+        )
+        peak_ias = max(peak_ias, s.ias_kts)
+    assert peak_ias > 120.0
+    assert s.alt_agl_m > 150.0
+    assert not s.on_ground
+
+
+def test_full_roll_rate_sensible_at_cruise():
+    model = _make()
+    model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
+    base = ControlInputs(throttle=model.trim_throttle, gear_down=False)
+    s0 = _run(model, 0.5, base)
+    model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
+    s1 = _run(model, 3.0, ControlInputs(throttle=model.trim_throttle, roll=1.0, gear_down=False))
+    rate = abs(s1.roll_deg - s0.roll_deg) / 3.0
+    assert 10.0 <= rate <= 220.0
+
+
+def test_stationary_brake_throttle_ias_near_zero():
+    model = _make()
+    model.reset(*ORIGIN, 600.0, 90.0, 0.0, True)
+    ctl = ControlInputs(throttle=0.95, brakes=1.0)
+    for _ in range(180):
+        s = model.step(1 / 60, ctl)
+    assert s.ias_kts < 2.0
+    assert s.mach < 0.02
+    assert abs(s.vs_fpm) < 500
+
+
+def test_vertical_speed_from_h_dot_fps():
+    model = _make()
+    s = model.reset(*ORIGIN, 3000.0, 90.0, 250.0, False)
+    assert s.vs_fpm == pytest.approx(model._fdm["velocities/h-dot-fps"] * 60.0, rel=1e-3)
+
+
+def test_takeoff_accel_not_spurious():
+    model = _make()
+    model.reset(*ORIGIN, 600.0, 90.0, 0.0, True)
+    ctl = ControlInputs(throttle=1.0, afterburner=True)
+    samples = []
+    for _ in range(12 * 60):
+        samples.append(model.step(1 / 60, ctl))
+    t3 = samples[int(3 * 60) - 1].ias_kts
+    t10 = samples[int(10 * 60) - 1].ias_kts
+    assert t3 < 55
+    assert 120 < t10 < 175
+
+
+def test_hard_landing_triggers_crash():
+    model = _make()
+    model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
+    model._was_airborne = True
+    f = model._fdm
+    f["position/h-sl-ft"] = 620.0
+    f["gear/wow"] = 1.0
+    f["velocities/h-dot-fps"] = -40.0
+    f["attitude/theta-deg"] = -18.0
+    s = model._read_state()
+    assert s.crashed
+
+
+def test_off_runway_roll_slower_than_runway():
+    rw_cfg = {
+        "flight": {"jsbsim_model": "f22", "rate_hz": 120},
+        "location": {
+            "runway": True,
+            "runway_heading_deg": 90.0,
+            "runway_length_m": 2000.0,
+            "runway_width_m": 40.0,
+        },
+    }
+    model_runway = _make(cfg=rw_cfg)
+    model_runway.reset(*ORIGIN, 600.0, 90.0, 0.0, True)
+    model_dirt = _make(cfg=rw_cfg)
+    model_dirt.reset(*ORIGIN, 600.0, 0.0, 0.0, True)
+    ctl = ControlInputs(throttle=1.0, afterburner=True)
+    s_rw = _run(model_runway, 10.0, ctl)
+    s_dirt = _run(model_dirt, 10.0, ctl)
+    assert s_dirt.ias_kts < s_rw.ias_kts - 5.0
+
+
 def test_crash_into_terrain_is_clamped():
     ground = {"v": 100.0}
     model = _make(terrain=lambda x, y: ground["v"])
     model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
     ground["v"] = 3100.0
     s = _run(model, 2.0, ControlInputs(throttle=0.8, gear_down=False))
-    assert s.on_ground
-    assert s.alt_msl_m >= 3100.0 - 1.0
+    assert s.crashed or s.alt_msl_m >= 3100.0 - 1.0
     assert _finite_state(s)

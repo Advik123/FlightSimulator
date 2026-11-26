@@ -12,10 +12,14 @@ from typing import Any, Callable
 
 from direct.showbase.ShowBase import ShowBase
 from panda3d.core import (
-    AmbientLight, DirectionalLight, Fog, Point3, loadPrcFileData,
+    AmbientLight, CardMaker, DirectionalLight, Fog, Point3, TransparencyAttrib,
+    loadPrcFileData,
 )
 
+from f22sim.shaders.material import DEFAULT_FOG, DEFAULT_HORIZON, flag, fnum, rgb3, toward_sun
+
 from f22sim import fallbacks
+from f22sim.attitude import jsbsim_to_pose_quat
 from f22sim.camera import CameraRig
 from f22sim.config import load_config
 from f22sim.model import load_aircraft
@@ -25,9 +29,6 @@ log = logging.getLogger("f22sim.app")
 FIXED_DT = 1.0 / 60.0
 MAX_FRAME_DT = 0.1
 MAX_STEPS_PER_FRAME = 8
-SKY_COLOR = (0.55, 0.72, 0.92, 1.0)
-
-
 def _optional_import(module: str, attr: str, what: str) -> Any:
     """Import ``module.attr`` or log a clear message and return ``None``."""
     try:
@@ -64,6 +65,7 @@ class SimApp(ShowBase):
         self.disableMouse()
 
         self.paused = False
+        self.crashed = False
         self._accumulator = 0.0
         self._build_environment()
         self._build_subsystems()
@@ -75,23 +77,46 @@ class SimApp(ShowBase):
         self.taskMgr.add(self._frame_task, "sim-frame", sort=10)
 
     def _build_environment(self) -> None:
-        gfx = self.sim_config["graphics"]
-        view = float(gfx["view_distance_m"])
-        self.setBackgroundColor(*SKY_COLOR)
+        """Desert sun, fill, haze, and a gradient sky. Colors come from ``[graphics]`` with defaults."""
+        gfx = self.sim_config.get("graphics", {}) or {}
+        view = float(gfx.get("view_distance_m", 30000.0))
+        heading = fnum(gfx, "sun_heading_deg", 40.0, -360.0, 360.0)
+        pitch = fnum(gfx, "sun_pitch_deg", -32.0, -89.0, 89.0)
+        self.sun_direction = toward_sun(heading, pitch)
+        horizon = rgb3(gfx, "horizon_color", DEFAULT_HORIZON)
+        fog_color = rgb3(gfx, "fog_color", DEFAULT_FOG)
+        self.setBackgroundColor(*horizon, 1.0)
         self.camLens.set_near_far(1.0, view * 1.05)
+
+        start = view * fnum(gfx, "fog_start_ratio", 0.12, 0.0, 1.0)
+        end = view * fnum(gfx, "fog_end_ratio", 0.96, 0.05, 2.0)
         fog = Fog("haze")
-        fog.set_color(*SKY_COLOR[:3])
-        fog.set_linear_range(view * 0.3, view * 0.98)
+        fog.set_color(*fog_color)
+        fog.set_linear_range(start, max(end, start + 1.0))
         self.render.set_fog(fog)
 
+        # The F-22 paint albedo is ~0.04. Fixed-function lights need to be bright
+        # or the jet renders as a silhouette. Terrain uses its own shader lights.
         sun = DirectionalLight("sun")
-        sun.set_color((1.0, 0.96, 0.88, 1))
+        sun.set_color((*rgb3(gfx, "sun_color", (1.55, 1.38, 1.15)), 1.0))
         sun_np = self.render.attach_new_node(sun)
-        sun_np.set_hpr(-35, -50, 0)
+        sun_np.set_hpr(heading, pitch, 0)
         ambient = AmbientLight("ambient")
-        ambient.set_color((0.38, 0.42, 0.5, 1))
+        ambient.set_color((*rgb3(gfx, "ambient_color", (0.88, 0.85, 0.78)), 1.0))
+        fill = DirectionalLight("fill")
+        fill.set_color((*rgb3(gfx, "fill_color", (0.55, 0.58, 0.64)), 1.0))
+        fill_np = self.render.attach_new_node(fill)
+        fill_np.set_hpr(heading + 180.0, -18.0, 0)
         self.render.set_light(sun_np)
         self.render.set_light(self.render.attach_new_node(ambient))
+        self.render.set_light(fill_np)
+        try:
+            from f22sim.shaders.sky import attach_sky
+
+            self.sky = attach_sky(self.camera, self.render, view, gfx, self.sun_direction)
+        except Exception:  # noqa: BLE001 - a broken sky must not kill the sim
+            log.exception("Sky dome failed; using the clear color only")
+            self.sky = None
 
     def _build_subsystems(self) -> None:
         cfg = self.sim_config
@@ -117,6 +142,9 @@ class SimApp(ShowBase):
         )
 
         self.aircraft = load_aircraft(self, cfg["model"]["glb_path"])
+        exposure = fnum(cfg.get("graphics", {}) or {}, "aircraft_exposure", 2.6, 0.5, 8.0)
+        self.aircraft.set_color_scale(exposure, exposure, exposure, 1.0)
+        self._build_contact_shadow()
 
         input_cls = _optional_import("f22sim.input", "InputManager", "Input manager")
         self.input = _build(
@@ -162,6 +190,7 @@ class SimApp(ShowBase):
         self.state = self.flight.reset(
             p["lat"], p["lon"], p["alt_msl_m"], p["heading_deg"], p["speed_kts"], p["on_ground"]
         )
+        self.crashed = bool(getattr(self.state, "crashed", False))
         self._accumulator = 0.0
         self._sync_input_throttle(p["on_ground"])
         self.camera_rig.set_mode(self.camera_rig.mode)
@@ -178,7 +207,7 @@ class SimApp(ShowBase):
         s = self.state
         cg = float(getattr(self.flight, "cg_height_m", 0.0) or 0.0)
         self.aircraft.set_pos(s.x_m, s.y_m, s.z_m - cg)
-        self.aircraft.set_hpr(-s.heading_deg, s.pitch_deg, s.roll_deg)
+        self.aircraft.set_quat(jsbsim_to_pose_quat(s.heading_deg, s.pitch_deg, s.roll_deg))
 
     def advance(self, dt: float) -> None:
         """Run one frame of simulation + presentation for ``dt`` wall seconds."""
@@ -196,13 +225,21 @@ class SimApp(ShowBase):
         if controls.reset:
             self._reset_flight()
             controls = dataclasses.replace(controls, reset=False)
-        if not self.paused:
+        crashed = bool(getattr(self.state, "crashed", False) or getattr(self.flight, "crashed", False))
+        self.crashed = crashed
+        if crashed:
+            self.paused = True
+        if not self.paused and not crashed:
             self._accumulator += dt
             steps = 0
             while self._accumulator >= FIXED_DT and steps < MAX_STEPS_PER_FRAME:
                 self.state = self.flight.step(FIXED_DT, controls)
                 self._accumulator -= FIXED_DT
                 steps += 1
+                self.crashed = bool(getattr(self.state, "crashed", False))
+                if self.crashed:
+                    self.paused = True
+                    break
             if steps == MAX_STEPS_PER_FRAME:
                 self._accumulator = 0.0
 
@@ -210,6 +247,7 @@ class SimApp(ShowBase):
         if self.animator is not None:
             self.animator.apply(self.state, 0.0 if self.paused else dt)
         self.camera_rig.update(dt, self.state)
+        self._update_contact_shadow()
         self.terrain.update(Point3(self.camera.get_pos(self.render)))
         if self.hud is not None:
             self.hud_info = {
@@ -218,10 +256,66 @@ class SimApp(ShowBase):
                 "camera": self.camera_rig.mode,
                 "location": self.sim_config["location"]["name"],
                 "brakes": float(controls.brakes),
-                "paused": self.paused,
+                "paused": self.paused or self.crashed,
+                "crashed": self.crashed,
                 "afterburner": controls.afterburner,
+                "pitch_trim": float(controls.pitch_trim),
             }
             self.hud.update(self.state, self.hud_info)
+
+    def _build_contact_shadow(self) -> None:
+        """A soft oval under the jet on the ground. Hidden once it is airborne."""
+        gfx = self.sim_config.get("graphics", {}) or {}
+        if not flag(gfx, "contact_shadow", True):
+            self.contact_shadow = None
+            return
+        card_maker = CardMaker("contact-shadow")
+        card_maker.set_frame(-11.0, 11.0, -16.0, 10.0)
+        card = self.render.attach_new_node(card_maker.generate())
+        card.set_p(-90)
+        card.set_texture(self._shadow_texture())
+        card.set_transparency(TransparencyAttrib.M_alpha)
+        card.set_depth_write(False)
+        card.set_depth_offset(8)
+        card.set_light_off(1)
+        card.set_shader_off(1)
+        card.set_bin("transparent", 20)
+        self.contact_shadow = card
+
+    @staticmethod
+    def _shadow_texture():
+        import numpy as np
+        from panda3d.core import SamplerState, Texture
+
+        size = 64
+        axis = np.linspace(-1.0, 1.0, size, dtype=np.float32)
+        x, y = np.meshgrid(axis, axis)
+        alpha = np.clip(1.0 - np.sqrt(x * x + y * y), 0.0, 1.0) ** 1.7
+        bgra = np.zeros((size, size, 4), dtype=np.uint8)
+        bgra[..., 3] = np.clip(alpha * 150.0, 0.0, 255.0).astype(np.uint8)
+        tex = Texture("contact-shadow")
+        tex.setup_2d_texture(size, size, Texture.T_unsigned_byte, Texture.F_rgba8)
+        tex.set_ram_image(np.ascontiguousarray(bgra).tobytes())
+        tex.set_wrap_u(SamplerState.WM_clamp)
+        tex.set_wrap_v(SamplerState.WM_clamp)
+        tex.set_minfilter(SamplerState.FT_linear)
+        tex.set_magfilter(SamplerState.FT_linear)
+        return tex
+
+    def _update_contact_shadow(self) -> None:
+        card = getattr(self, "contact_shadow", None)
+        if card is None:
+            return
+        agl = float(getattr(self.state, "alt_agl_m", 0.0) or 0.0)
+        if agl > 40.0:
+            card.hide()
+            return
+        pos = self.aircraft.get_pos(self.render)
+        ground = float(self.terrain.height_at(float(pos.x), float(pos.y)))
+        card.set_pos(float(pos.x), float(pos.y), ground + 0.3)
+        card.set_h(self.aircraft.get_h())
+        card.show()
+        card.set_color_scale(1.0, 1.0, 1.0, max(0.0, 1.0 - agl / 40.0))
 
     def _frame_task(self, task):
         self.advance(self.clock.get_dt())

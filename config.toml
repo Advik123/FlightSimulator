@@ -1,34 +1,79 @@
 # F-22 flight simulator configuration. Every key is optional.
 
 [location]
-name = "Nellis AFB, NV"
-origin_lat = 36.236
-origin_lon = -115.034
-dem_path = "data/sample_dem.tif"
+name = "Edwards AFB, CA"
+# Runway 04R/22L center (OurAirports KEDW 05R/23L pavement; same as FAA 04R/22L)
+origin_lat = 34.906712
+origin_lon = -117.881189
+dem_path = "data/edwards_dem.tif"
+runway = true
+runway_heading_deg = 58.0    # true heading, 04R (OurAirports le_heading_degT)
+runway_length_m = 5119.0     # 16,798 ft per OurAirports runways.csv
+runway_width_m = 91.44       # 300 ft
 
 [start]
-# lat/lon default to the location origin when omitted.
-# lat = 36.236
-# lon = -115.034
-alt_msl_m = 1500.0
-heading_deg = 210.0   # Nellis runway 21 heading
+# 04R threshold (OurAirports 05R end); wheels-down takeoff roll
+lat = 34.894565
+lon = -117.905000
+heading_deg = 58.0
+alt_msl_m = 1500.0             # used when on_runway = false (ground alt from DEM when true)
 speed_kts = 250.0
-on_runway = true     # true: start on the ground at the origin, engines idle
+on_runway = true
+
+# Airborne over Edwards (uncomment and set on_runway = false):
+# lat = 34.906712
+# lon = -117.881189
+# alt_msl_m = 2500.0
+# heading_deg = 58.0
+# speed_kts = 250.0
+# on_runway = false
 
 [graphics]
 width = 1600
 height = 900
 fullscreen = false
-terrain_size_m = 60000
-view_distance_m = 30000
+terrain_size_m = 80000
+view_distance_m = 45000
+# Satellite drape when data/<dem>_imagery.jpg exists
+imagery = true
+detail_strength = 0.18              # close-up terrain grain, 0..1
+contact_shadow = true               # soft oval under the jet on the ground
+aircraft_exposure = 2.6             # brightens dark F-22 albedo under fixed-function lights
+# Scene sun / fill (degrees: heading 0 = north, pitch negative = down)
+sun_heading_deg = 40.0
+sun_pitch_deg = -32.0
+sun_color = [1.55, 1.38, 1.15]
+ambient_color = [0.88, 0.85, 0.78]
+fill_color = [0.55, 0.58, 0.64]
+# Terrain shader lights (splat path; imagery uses the same fog)
+terrain_sun_color = [1.08, 0.98, 0.84]
+terrain_ambient = [0.50, 0.46, 0.40]
+# Haze and sky gradient (RGB 0..1)
+fog_color = [0.83, 0.71, 0.56]
+fog_start_ratio = 0.12              # fraction of view_distance_m
+fog_end_ratio = 0.96
+horizon_color = [0.83, 0.71, 0.56]
+zenith_color = [0.26, 0.48, 0.84]
 
 [flight]
 jsbsim_model = "f22"
 rate_hz = 120
+# Stick authority and limiter tuning (see docs/FLIGHT_TUNING.md)
+ias_authority_ref_kts = 160.0
+pitch_authority_min = 0.38
+high_pitch_attitude_hard_deg = 78.0
+max_commanded_g = 9.0
 
 [input]
 joystick = true
 mouse_flight = false
+# Keyboard feel (attack/return rates are per second)
+pitch_attack_rate = 1.35
+pitch_return_rate = 2.0
+keyboard_max_deflection = 0.6
+keyboard_full_deflection_hold_s = 2.5
+keyboard_expo = 0.45
+trim_rate = 0.35                    # [ ] / Home End pitch trim slew
 
 [model]
 glb_path = "F-22 Model/F22_Raptor_v3.glb"

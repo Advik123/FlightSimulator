@@ -22,8 +22,8 @@ py -3.13 -m venv .venv
 .venv\Scripts\python main.py
 ```
 
-The jet starts airborne over Nellis AFB, NV. To start on the runway instead, set
-`on_runway = true` in `config.toml`.
+The jet starts on runway 04R at Edwards AFB, CA (`on_runway = true` in `config.toml`).
+Set `on_runway = false` for an airborne start over the base.
 
 ## Controls
 
@@ -33,6 +33,7 @@ The jet starts airborne over Nellis AFB, NV. To start on the runway instead, set
 | S / Down | Nose up |
 | A / D | Roll left / right |
 | Q / E | Yaw left / right |
+| [ / ] or Home / End | Pitch trim down / up |
 | Shift / + | Throttle up |
 | Ctrl / - | Throttle down |
 | Tab | Afterburner |

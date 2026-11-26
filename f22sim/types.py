@@ -12,6 +12,7 @@ class ControlInputs:
     gear_down: bool = True
     brakes: float = 0.0     # 0..1
     speedbrake: float = 0.0 # 0..1
+    pitch_trim: float = 0.0   # -1..1, added to pitch stick (nose-up positive)
     paused: bool = False
     reset: bool = False     # one-shot
 
@@ -47,3 +48,5 @@ class AircraftState:
     speedbrake: float = 0.0      # 0..1
     gear_pos: float = 1.0        # 0 = up, 1 = down
     sim_time_s: float = 0.0
+    vs_fpm: float = 0.0          # vertical speed, ft/min (+ climb)
+    crashed: bool = False

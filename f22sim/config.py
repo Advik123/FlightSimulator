@@ -13,15 +13,19 @@ from typing import Any
 
 log = logging.getLogger("f22sim.config")
 
-NELLIS_LAT = 36.236
-NELLIS_LON = -115.034
+EDWARDS_LAT = 34.906712
+EDWARDS_LON = -117.881189
 
 DEFAULTS: dict[str, dict[str, Any]] = {
     "location": {
-        "name": "Nellis AFB, NV",
-        "origin_lat": NELLIS_LAT,
-        "origin_lon": NELLIS_LON,
-        "dem_path": "data/sample_dem.tif",
+        "name": "Edwards AFB, CA",
+        "origin_lat": EDWARDS_LAT,
+        "origin_lon": EDWARDS_LON,
+        "dem_path": "data/edwards_dem.tif",
+        "runway": True,
+        "runway_heading_deg": 58.0,
+        "runway_length_m": 5119.0,
+        "runway_width_m": 91.44,
     },
     # lat/lon default to the location origin when omitted.
     "start": {

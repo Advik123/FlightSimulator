@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from panda3d.core import LQuaternionf, LVector3f, NodePath
 
+from f22sim.model import ProceduralGear, attach_procedural_gear
 from f22sim.types import AircraftState
 
 log = logging.getLogger(__name__)
@@ -172,6 +173,7 @@ class SurfaceAnimator:
         self.missing: List[str] = []
         self._gear_extension = 1.0  # 1 = down & locked, 0 = up & doors closed
         self._gear_initialised = False
+        self._proc_gear: ProceduralGear = attach_procedural_gear(aircraft_root)
         for gn in self.nodes:
             if gn.name in _KINDS:
                 self._register(gn)
@@ -294,3 +296,4 @@ class SurfaceAnimator:
             else:
                 part.angle = _step(part.angle, tgt, SURFACE_RATE_DPS * dt)
             part.node.setQuat(self._rotated(part, part.angle))
+        self._proc_gear.update(self._gear_extension)

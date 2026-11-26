@@ -5,6 +5,7 @@ import pytest
 from panda3d.core import NodePath, PerspectiveLens, Point3
 
 from f22sim import camera as cam_mod
+from f22sim.attitude import lerp_angle_deg
 from f22sim.camera import CameraRig
 
 
@@ -125,6 +126,20 @@ def test_orbit_distance_and_drag(rig, panda_base):
     rig.orbit_drag(0.2, 0.0)
     rig.update(0.016, s)
     assert panda_base.camera.get_pos(panda_base.render) != before
+
+
+def test_lerp_angle_wrap_no_instant_flip():
+    a = lerp_angle_deg(179.0, -179.0, 0.25)
+    b = lerp_angle_deg(a, -179.0, 0.25)
+    assert abs(a) <= 180
+    assert abs(b - a) < 90
+
+
+def test_chase_smooths_pitch_flip(rig):
+    rig.update(0.016, make_state(pitch=15.0))
+    p0 = rig._chase_pitch
+    rig.update(0.016, make_state(pitch=-15.0))
+    assert abs(rig._chase_pitch - p0) < 25.0
 
 
 def test_orbit_clamps(rig):

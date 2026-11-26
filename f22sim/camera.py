@@ -10,13 +10,17 @@ import math
 
 from panda3d.core import MouseButton, NodePath, Point3, Vec3
 
+from f22sim.attitude import angle_delta_deg, lerp_angle_deg
+
 MODES = ("chase", "cockpit", "orbit")
 
 CHASE_DISTANCE_M = 34.0
 CHASE_HEIGHT_M = 8.0
 CHASE_LOOK_AHEAD_M = 60.0
 CHASE_TAU_S = 0.18
+ATTITUDE_TAU_S = 0.12
 SNAP_DISTANCE_M = 250.0
+ATTITUDE_SNAP_DEG = 120.0
 COCKPIT_EYE = Point3(0.0, 2.3, 2.72)
 ORBIT_MIN_M = 12.0
 ORBIT_MAX_M = 200.0
@@ -52,6 +56,9 @@ class CameraRig:
         self._canopy = aircraft_root.find("**/Canopy")
         self._chase_pos = Point3(0, 0, 0)
         self._chase_ready = False
+        self._chase_heading = 0.0
+        self._chase_pitch = 0.0
+        self._chase_attitude_ready = False
         self._orbit_heading = 150.0
         self._orbit_pitch = 15.0
         self._orbit_distance = 45.0
@@ -65,6 +72,7 @@ class CameraRig:
             raise ValueError(f"unknown camera mode {mode!r}; expected one of {MODES}")
         self.mode = mode
         self._chase_ready = False
+        self._chase_attitude_ready = False
         self._last_mouse = None
         if mode == "cockpit":
             self.cam.reparent_to(self._cockpit_mount)
@@ -121,8 +129,27 @@ class CameraRig:
             self._update_orbit(pos)
         # cockpit: camera is parented to the aircraft, nothing to do.
 
+    def _smooth_attitude(self, dt: float, heading_deg: float, pitch_deg: float) -> tuple[float, float]:
+        if not self._chase_attitude_ready:
+            self._chase_heading = heading_deg
+            self._chase_pitch = pitch_deg
+            self._chase_attitude_ready = True
+            return heading_deg, pitch_deg
+        if (
+            abs(angle_delta_deg(self._chase_heading, heading_deg)) > ATTITUDE_SNAP_DEG
+            or abs(pitch_deg - self._chase_pitch) > ATTITUDE_SNAP_DEG
+        ):
+            self._chase_heading = heading_deg
+            self._chase_pitch = pitch_deg
+            return heading_deg, pitch_deg
+        alpha = smoothing_alpha(dt, ATTITUDE_TAU_S)
+        self._chase_heading = lerp_angle_deg(self._chase_heading, heading_deg, alpha)
+        self._chase_pitch = self._chase_pitch + (pitch_deg - self._chase_pitch) * alpha
+        return self._chase_heading, self._chase_pitch
+
     def _update_chase(self, dt: float, pos: Point3, state) -> None:
-        fwd = forward_vector(state.heading_deg, state.pitch_deg * 0.5)
+        heading, pitch = self._smooth_attitude(dt, state.heading_deg, state.pitch_deg)
+        fwd = forward_vector(heading, pitch * 0.5)
         desired = pos - fwd * CHASE_DISTANCE_M + Vec3(0, 0, CHASE_HEIGHT_M)
         if not self._chase_ready or (desired - self._chase_pos).length() > SNAP_DISTANCE_M:
             self._chase_pos = Point3(desired)
@@ -130,7 +157,7 @@ class CameraRig:
         else:
             a = smoothing_alpha(dt, CHASE_TAU_S)
             self._chase_pos = self._chase_pos + (desired - self._chase_pos) * a
-        look_at = pos + forward_vector(state.heading_deg, state.pitch_deg) * CHASE_LOOK_AHEAD_M
+        look_at = pos + forward_vector(heading, pitch) * CHASE_LOOK_AHEAD_M
         self.cam.set_pos(self._chase_pos)
         self.cam.look_at(look_at, Vec3(0, 0, 1))
 

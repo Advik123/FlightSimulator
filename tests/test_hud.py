@@ -46,7 +46,7 @@ def test_update_various_states(base):
 def test_annunciators_and_text(base):
     hud = Hud(base)
     hud.update(sample(gear_pos=1.0, speedbrake=1.0, throttle_pos=1.5),
-               {"brakes": 1.0, "paused": True, "fps": 59.6, "model_name": "F-22"})
+               {"brakes": 1.0, "paused": True, "fps": 59.6, "model_name": "F-22", "pitch_trim": 0.42})
     assert hud.annun.getText() == "GEAR  BRAKE  SPDBRK"
     assert hud.pause.getText() == "PAUSED"
     assert "AB" in hud.thr.getText() and "100%" in hud.thr.getText()
@@ -54,6 +54,7 @@ def test_annunciators_and_text(base):
     assert hud.ias.getText().strip() == "350"
     assert hud.alt.getText().strip() == "9843"
     assert hud.hdg.getText() == "045"
+    assert hud.trim.getText() == "TRIM +0.42"
 
 
 def test_ladder_rolls_and_moves(base):
@@ -76,6 +77,12 @@ def test_visibility(base):
     hud.update(sample(), {})
     hud.set_visible(True)
     assert not hud.root.isHidden()
+
+
+def test_crashed_annunciator(base):
+    hud = Hud(base)
+    hud.update(sample(crashed=True), {})
+    assert "CRASHED" in hud.annun.getText()
 
 
 def test_helpers():

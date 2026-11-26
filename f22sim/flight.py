@@ -14,16 +14,27 @@ Model selection (``model_name_used``):
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 import os
 from typing import Any, Callable, Optional
 
 import jsbsim
 
+from f22sim.attitude import wrap_angle_deg
 from f22sim.types import AircraftState, ControlInputs
 
 FT_TO_M = 0.3048
 KTS_TO_MPS = 0.514444
+FPS_TO_KTS = 1.0 / 1.68781
+FPM_PER_FPS = 60.0
+STATIONARY_GS_KTS = 3.0
+DISPLAY_MACH_VT_KTS = 25.0
+CRASH_SINK_FPM = 1500.0
+CRASH_TOUCHDOWN_IAS_KTS = 220.0
+CRASH_NOSE_DOWN_DEG = 14.0
+CRASH_MAX_ROLL_DEG = 35.0
+CRASH_MAX_AOA_DEG = 40.0
 BUNDLED_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jsbsim_data")
 FALLBACK_MODELS = ("f16",)
 
@@ -35,6 +46,28 @@ MAX_SURFACE_DEFLECTION_TEF_DEG = 30.0
 GROUND_SETTLE_S = 0.5
 TRIM_ITERATIONS = 6
 TRIM_RUN_S = 3.0
+
+DIRT_ROLLING_FRICTION_MULT = 3.5
+DIRT_EXTRA_BRAKE = 0.12
+
+FLIGHT_TUNING_DEFAULTS: dict[str, float] = {
+    "ias_authority_ref_kts": 160.0,
+    "ias_authority_floor_kts": 60.0,
+    "ias_authority_exponent": 0.65,
+    "pitch_authority_min": 0.38,
+    "pitch_authority_max": 1.35,
+    "roll_authority_min": 0.45,
+    "roll_authority_max": 1.15,
+    "slow_ias_boost_kts": 120.0,
+    "slow_ias_boost_factor": 1.12,
+    "pitch_trim_gain": 0.55,
+    "max_commanded_g": 9.0,
+    "g_limit_soft_g": 6.5,
+    "max_pitch_up_aoa_deg": 22.0,
+    "aoa_limit_soft_deg": 16.0,
+    "high_pitch_attitude_soft_deg": 55.0,
+    "high_pitch_attitude_hard_deg": 78.0,
+}
 
 TerrainFn = Callable[[float, float], float]
 
@@ -79,7 +112,73 @@ class FlightModel:
         self._last_state = AircraftState()
         self._last_reset: Optional[tuple] = None
         self._trim_throttle = 0.6
+        self._crashed = False
+        self._was_airborne = False
+        self._runway = self._load_runway_config(config)
+        self._tune = dict(FLIGHT_TUNING_DEFAULTS)
+        for key, default in FLIGHT_TUNING_DEFAULTS.items():
+            if key in flight_cfg:
+                try:
+                    self._tune[key] = float(flight_cfg[key])
+                except (TypeError, ValueError):
+                    self._tune[key] = default
         self._select_model()
+
+    def _load_runway_config(self, config: dict) -> dict:
+        loc = (config or {}).get("location", {}) or {}
+        return {
+            "enabled": bool(loc.get("runway", True)),
+            "heading_deg": float(loc.get("runway_heading_deg", 58.0)),
+            "length_m": float(loc.get("runway_length_m", 3000.0)),
+            "width_m": float(loc.get("runway_width_m", 60.0)),
+        }
+
+    def _on_runway_surface(self, x_m: float, y_m: float) -> bool:
+        rw = self._runway
+        if not rw["enabled"]:
+            return True
+        th = math.radians(rw["heading_deg"])
+        along = x_m * math.sin(th) + y_m * math.cos(th)
+        across = x_m * math.cos(th) - y_m * math.sin(th)
+        return (
+            abs(along) <= 0.5 * rw["length_m"]
+            and abs(across) <= 0.5 * rw["width_m"]
+        )
+
+    def _groundspeed_kts(self) -> float:
+        vg = max(0.0, self._get("velocities/vg-fps"))
+        return vg * FPS_TO_KTS
+
+    def _read_indicated_airspeed_kts(self, on_ground: bool, aoa_deg: float) -> float:
+        """IAS for the HUD: JSBSim ``vc-kts`` (``ve-kts`` fallback, capped by GS when slow on ground)."""
+        vc = _finite(self._get("velocities/vc-kts"), 0.0)
+        ve = _finite(self._get("velocities/ve-kts", vc), vc)
+        ias = ve if abs(aoa_deg) > 25.0 else vc
+        gs = self._groundspeed_kts()
+        if on_ground and gs < STATIONARY_GS_KTS:
+            return max(0.0, min(ias, gs))
+        if gs < STATIONARY_GS_KTS:
+            return max(0.0, min(ias, gs))
+        return max(0.0, ias)
+
+    def _read_mach(self, ias_kts: float) -> float:
+        mach = _finite(self._get("velocities/mach"), 0.0)
+        vt_kts = _finite(self._get("velocities/vtrue-kts"), ias_kts)
+        if vt_kts < DISPLAY_MACH_VT_KTS:
+            return 0.0
+        if mach < 0.0:
+            return 0.0
+        return mach
+
+    def _read_vs_fpm(self) -> float:
+        return _finite(self._get("velocities/h-dot-fps"), 0.0) * FPM_PER_FPS
+
+    def _display_aoa_deg(self, aoa: float) -> float:
+        """Keep HUD AoA readable while tumbling."""
+        wrapped = wrap_angle_deg(aoa)
+        if abs(wrapped) > 90.0:
+            wrapped = math.copysign(180.0 - abs(wrapped), wrapped)
+        return _clamp(wrapped, -60.0, 60.0)
 
     def _get(self, name: str, default: float = 0.0) -> float:
         if name in self._missing:
@@ -153,6 +252,8 @@ class FlightModel:
         self._fdm = self._load_fdm(self._root, self.model_name_used)
         self._accumulator = 0.0
         self._sim_time = 0.0
+        self._crashed = False
+        self._was_airborne = not on_ground
         self._last_reset = (lat, lon, alt_msl_m, heading_deg, speed_kts, on_ground)
         x, y = self._frame.to_local(lat, lon)
         terrain_m = self._terrain_at(x, y)
@@ -267,6 +368,8 @@ class FlightModel:
             raise RuntimeError("FlightModel.step() called before reset()")
         if controls.paused or not math.isfinite(dt) or dt <= 0.0:
             return self._last_state
+        if self._crashed:
+            return self._last_state
         dt = min(dt, MAX_FRAME_DT_S)
         self._apply_controls(controls)
         self._update_terrain()
@@ -296,19 +399,68 @@ class FlightModel:
                 "attitude/phi-deg", "attitude/theta-deg", "velocities/vt-fps")
         return all(math.isfinite(f[k]) for k in keys)
 
+    def _ias_authority_scale(self, ias_kts: float, axis: str) -> float:
+        """Scale stick authority: more at low IAS (rotation), less at high IAS."""
+        t = self._tune
+        ias = max(ias_kts, t["ias_authority_floor_kts"])
+        ref = max(30.0, t["ias_authority_ref_kts"])
+        ratio = (ref / ias) ** t["ias_authority_exponent"]
+        lo = t["pitch_authority_min"] if axis == "pitch" else t["roll_authority_min"]
+        hi = t["pitch_authority_max"] if axis == "pitch" else t["roll_authority_max"]
+        scale = _clamp(ratio, lo, hi)
+        if ias_kts < t["slow_ias_boost_kts"]:
+            scale = min(hi, scale * t["slow_ias_boost_factor"])
+        return scale
+
+    def _shape_pitch_command(self, pitch: float, ias_kts: float) -> float:
+        """Limit nose-up authority with speed, G, AoA, and extreme pitch attitude."""
+        p = _clamp(pitch, -1.0, 1.0)
+        scale = self._ias_authority_scale(ias_kts, "pitch")
+        p *= scale
+        if p <= 0.0:
+            return p
+        t = self._tune
+        g = _finite(self._get("accelerations/Nz", 1.0), 1.0)
+        if g > t["g_limit_soft_g"]:
+            span = max(0.5, t["max_commanded_g"] - t["g_limit_soft_g"])
+            p *= _clamp((t["max_commanded_g"] - g) / span, 0.0, 1.0)
+        aoa = self._get("aero/alpha-deg")
+        if abs(wrap_angle_deg(aoa)) > 45.0:
+            return _clamp(p * 0.15, -1.0, 1.0)
+        if aoa > t["aoa_limit_soft_deg"]:
+            span = max(2.0, t["max_pitch_up_aoa_deg"] - t["aoa_limit_soft_deg"])
+            p *= _clamp((t["max_pitch_up_aoa_deg"] - aoa) / span, 0.0, 1.0)
+        theta = self._get("attitude/theta-deg")
+        if theta > t["high_pitch_attitude_soft_deg"]:
+            span = max(5.0, t["high_pitch_attitude_hard_deg"] - t["high_pitch_attitude_soft_deg"])
+            p *= _clamp((t["high_pitch_attitude_hard_deg"] - theta) / span, 0.0, 1.0)
+        return _clamp(p, -1.0, 1.0)
+
+    def _shape_roll_command(self, roll: float, ias_kts: float) -> float:
+        return _clamp(roll * self._ias_authority_scale(ias_kts, "roll"), -1.0, 1.0)
+
     def _apply_controls(self, c: ControlInputs) -> None:
         throttle = _clamp(c.throttle, 0.0, 1.0)
         cmd = AFTERBURNER_THROTTLE if c.afterburner else throttle * MIL_THROTTLE
         yaw = _clamp(c.yaw, -1.0, 1.0)
         brakes = _clamp(c.brakes, 0.0, 1.0)
-        self._set("fcs/elevator-cmd-norm", -_clamp(c.pitch, -1.0, 1.0))
-        self._set("fcs/aileron-cmd-norm", _clamp(c.roll, -1.0, 1.0))
+        ias = max(0.0, _finite(self._get("velocities/vc-kts"), self._last_state.ias_kts))
+        pitch_cmd = self._shape_pitch_command(_clamp(c.pitch, -1.0, 1.0), ias)
+        roll_cmd = self._shape_roll_command(_clamp(c.roll, -1.0, 1.0), ias)
+        self._set("fcs/elevator-cmd-norm", -pitch_cmd)
+        self._set("fcs/aileron-cmd-norm", roll_cmd)
         self._set("fcs/rudder-cmd-norm", -yaw)
         self._set("fcs/steer-cmd-norm", yaw)
         self._set("fcs/throttle-cmd-norm", cmd)
         self._set("fcs/throttle-cmd-norm[1]", cmd)
-        self._set("fcs/left-brake-cmd-norm", brakes)
-        self._set("fcs/right-brake-cmd-norm", brakes)
+        brake_cmd = brakes
+        if bool(self._get("gear/wow") > 0.5):
+            lat, lon = self._fdm["position/lat-geod-deg"], self._fdm["position/long-gc-deg"]
+            x, y = self._frame.to_local(lat, lon)
+            if not self._on_runway_surface(x, y):
+                brake_cmd = _clamp(brakes + DIRT_EXTRA_BRAKE, 0.0, 1.0)
+        self._set("fcs/left-brake-cmd-norm", brake_cmd)
+        self._set("fcs/right-brake-cmd-norm", brake_cmd)
         self._set("fcs/speedbrake-cmd-norm", _clamp(c.speedbrake, 0.0, 1.0))
         self._set("gear/gear-cmd-norm", 1.0 if c.gear_down else 0.0)
     def _update_terrain(self) -> None:
@@ -317,17 +469,53 @@ class FlightModel:
         f["position/terrain-elevation-asl-ft"] = self._terrain_at(x, y) / FT_TO_M
 
     def _clamp_to_terrain(self) -> None:
-        """Keep the CG above ground if the aircraft sinks into the terrain."""
+        """Keep the CG above ground only when gear is up (avoid snapping attitude on contact)."""
+        if self._crashed:
+            return
         f = self._fdm
+        if f["gear/gear-pos-norm"] > 0.05 and f["gear/wow"] > 0.5:
+            self._clamped = False
+            return
         agl_m = f["position/h-agl-ft"] * FT_TO_M
-        min_agl = 0.5 * self._ground_offset_m if self._ground_offset_m else 0.5
+        min_agl = 0.35 * self._ground_offset_m if self._ground_offset_m else 0.35
         self._clamped = agl_m < min_agl
         if not self._clamped:
             return
+        if f["velocities/vt-fps"] * FPS_TO_KTS > CRASH_TOUCHDOWN_IAS_KTS:
+            self._trigger_crash("terrain_strike")
+            return
         terrain_ft = f["position/terrain-elevation-asl-ft"]
         f["position/h-sl-ft"] = terrain_ft + min_agl / FT_TO_M
-        if f["velocities/v-down-fps"] > 0.0:
-            f["velocities/v-down-fps"] = 0.0
+
+    def _trigger_crash(self, reason: str) -> None:
+        self._crashed = True
+        self._crash_reason = reason
+
+    def _evaluate_landing_crash(self, state: AircraftState) -> None:
+        if self._crashed:
+            return
+        wow = bool(self._get("gear/wow") > 0.5) or state.on_ground
+        if state.alt_agl_m > 12.0:
+            self._was_airborne = True
+        if wow and self._was_airborne:
+            sink_fpm = -state.vs_fpm
+            if sink_fpm > CRASH_SINK_FPM:
+                self._trigger_crash("excessive_sink_rate")
+            elif state.gear_pos < 0.5:
+                self._trigger_crash("gear_up_landing")
+            elif state.ias_kts > CRASH_TOUCHDOWN_IAS_KTS:
+                self._trigger_crash("overspeed_touchdown")
+            elif state.pitch_deg < -CRASH_NOSE_DOWN_DEG:
+                self._trigger_crash("nose_strike")
+            elif abs(state.roll_deg) > CRASH_MAX_ROLL_DEG:
+                self._trigger_crash("wingtip_strike")
+            elif abs(wrap_angle_deg(self._get("aero/alpha-deg"))) > CRASH_MAX_AOA_DEG and sink_fpm > 600:
+                self._trigger_crash("belly_strike")
+            self._was_airborne = False
+
+    @property
+    def crashed(self) -> bool:
+        return self._crashed
 
     # ------------------------------------------------------------------ state
     def _read_state(self) -> AircraftState:
@@ -338,18 +526,21 @@ class FlightModel:
         alt_m = g("position/h-sl-ft") * FT_TO_M
         agl_m = max(0.0, g("position/h-agl-ft") * FT_TO_M - self._ground_offset_m)
         on_ground = bool(g("gear/wow") > 0.5) or agl_m < 0.3 or self._clamped
-        aoa = g("aero/alpha-deg")
+        aoa_raw = g("aero/alpha-deg")
+        aoa = self._display_aoa_deg(aoa_raw)
         elevator = _clamp(g("fcs/elevator-pos-norm"), -1.0, 1.0)
         flaperon = _clamp(-g("fcs/tef-pos-deg") / MAX_SURFACE_DEFLECTION_TEF_DEG, -1.0, 1.0)
         if "fcs/lef-pos-norm" in self._missing:
-            lef = _clamp((aoa - 2.0) / 18.0, 0.0, 1.0)
+            lef = _clamp((aoa_raw - 2.0) / 18.0, 0.0, 1.0)
         else:
             lef = _clamp(g("fcs/lef-pos-norm"), 0.0, 1.0)
         if "fcs/tvc-pos-norm" in self._missing:
             nozzle = _clamp(0.5 * elevator, -1.0, 1.0)
         else:
             nozzle = _clamp(g("fcs/tvc-pos-norm"), -1.0, 1.0)
-        return AircraftState(
+        vs_fpm = self._read_vs_fpm()
+        ias_kts = self._read_indicated_airspeed_kts(on_ground, aoa_raw)
+        state = AircraftState(
             lat_deg=lat,
             lon_deg=lon,
             alt_msl_m=alt_m,
@@ -361,11 +552,13 @@ class FlightModel:
             pitch_deg=g("attitude/theta-deg"),
             roll_deg=g("attitude/phi-deg"),
             tas_mps=g("velocities/vtrue-kts") * KTS_TO_MPS,
-            ias_kts=g("velocities/vc-kts"),
-            mach=g("velocities/mach"),
-            vs_mps=g("velocities/h-dot-fps") * FT_TO_M,
+            ias_kts=ias_kts,
+            mach=self._read_mach(ias_kts),
+            vs_mps=vs_fpm / FPM_PER_FPS * FT_TO_M,
+            vs_fpm=vs_fpm,
             g_load=_finite(g("accelerations/Nz", 1.0), 1.0),
             aoa_deg=aoa,
+            crashed=self._crashed,
             throttle_pos=_clamp(g("fcs/throttle-pos-norm"), 0.0, 1.0),
             on_ground=on_ground,
             elevator=elevator,
@@ -380,3 +573,7 @@ class FlightModel:
             gear_pos=_clamp(g("gear/gear-pos-norm", 1.0), 0.0, 1.0),
             sim_time_s=self._sim_time,
         )
+        self._evaluate_landing_crash(state)
+        if self._crashed:
+            state = dataclasses.replace(state, crashed=True)
+        return state

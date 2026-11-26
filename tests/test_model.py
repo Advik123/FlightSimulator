@@ -31,6 +31,19 @@ def test_nose_points_plus_y(aircraft):
     assert aircraft.find("**/Wing_R").get_pos(aircraft).x > 0 > aircraft.find("**/Wing_L").get_pos(aircraft).x
 
 
+def test_procedural_gear_visible_on_runway(panda_base, aircraft):
+    from f22sim.model import ProceduralGear, attach_procedural_gear
+
+    gear = attach_procedural_gear(aircraft)
+    gear.update(1.0)
+    unit = aircraft.find("**/ProceduralGear/gear_unit")
+    assert not unit.is_empty()
+    lo, hi = aircraft.get_tight_bounds(aircraft)
+    assert lo.z == pytest.approx(0.0, abs=0.05)
+    gear.update(0.0)
+    assert unit.is_hidden()
+
+
 def test_node_names_preserved(aircraft):
     for name in ("F22_Root", "Fuselage", "Canopy", "Wing_L", "Wing_R", "Aileron_L", "Rudder_R",
                  "Stabilator_L", "Nozzle_Pitch", "Gear_Nose", "GearDoor_Nose_L"):
@@ -112,7 +125,7 @@ def test_resolve_newest_when_default_absent(tmp_path, monkeypatch):
 
 def test_config_defaults_when_missing(tmp_path):
     c = cfg_mod.load_config(tmp_path / "nope.toml")
-    assert c["start"]["lat"] == c["location"]["origin_lat"] == 36.236
+    assert c["start"]["lat"] == c["location"]["origin_lat"] == pytest.approx(34.906712)
     assert c["start"]["on_runway"] is False
     assert c["graphics"]["width"] == 1600 and c["flight"]["rate_hz"] == 120
 
@@ -150,7 +163,9 @@ def test_config_bad_toml(tmp_path):
 
 def test_repo_config_toml_loads():
     c = cfg_mod.load_config(ROOT / "config.toml")
-    assert c["location"]["name"].startswith("Nellis")
+    name = c["location"]["name"]
+    assert isinstance(name, str) and name.strip()
+    assert -90.0 <= c["location"]["origin_lat"] <= 90.0
 
 
 # ---- end-to-end smoke ---------------------------------------------------------

@@ -92,7 +92,7 @@ class Heightfield:
         return (h0 * (1.0 - ty) + h1 * ty).astype(np.float32)
 
     def with_runway(self, heading_deg: float, length_m: float, width_m: float,
-                    margin_m: float = 300.0) -> "Heightfield":
+                    margin_m: float = 300.0, carve_m: float = 0.35) -> "Heightfield":
         """Copy with a level runway strip at the origin, blended smoothly into the terrain."""
         elev = self.height_at(0.0, 0.0)
         half_l, half_w = 0.5 * length_m, 0.5 * width_m
@@ -114,7 +114,10 @@ class Heightfield:
         t = np.clip(dist / margin_m, 0.0, 1.0)
         t = t * t * (3.0 - 2.0 * t)
         win = out[j0:j1, i0:i1]
-        out[j0:j1, i0:i1] = elev * (1.0 - t) + win * t
+        patch = elev * (1.0 - t) + win * t
+        on_strip = (np.abs(along) <= half_l) & (np.abs(across) <= half_w)
+        patch = np.where(on_strip, elev - carve_m, patch)
+        out[j0:j1, i0:i1] = patch
         return Heightfield(out, self.x0, self.y0, self.sx, self.sy)
 
 
@@ -127,6 +130,28 @@ def resolve_dem_path(dem_path: str | Path) -> Path:
     if p.is_absolute() or p.exists():
         return p
     return PROJECT_ROOT / p
+
+
+def geographic_bounds(path: Path) -> tuple[float, float, float, float]:
+    """Return ``(west, south, east, north)`` degrees for a DEM GeoTIFF.
+
+    Projected rasters are transformed to EPSG:4326. This is the bbox
+    ``tools/fetch_imagery.py`` downloads, and the rectangle the drape uses.
+    """
+    import rasterio
+    from rasterio.warp import transform_bounds
+
+    with rasterio.open(path) as src:
+        left, bottom, right, top = src.bounds
+        if src.crs is not None and not src.crs.is_geographic:
+            left, bottom, right, top = transform_bounds(
+                src.crs, "EPSG:4326", left, bottom, right, top, densify_pts=21
+            )
+    west, east = (left, right) if left <= right else (right, left)
+    south, north = (bottom, top) if bottom <= top else (top, bottom)
+    if not (east > west and north > south):
+        raise ValueError(f"{path} has an empty geographic extent")
+    return float(west), float(south), float(east), float(north)
 
 
 def _load_procedural(frame: LocalFrame, size_km: float, res_m: float, heading_deg: float) -> Heightfield:
@@ -230,57 +255,8 @@ def elevation_colors(heights: np.ndarray, step_x: float, step_y: float) -> np.nd
     norm = np.sqrt(gx * gx + gy * gy + 1.0)
     sun = _SUN / np.linalg.norm(_SUN)
     lit = (-gx * sun[0] - gy * sun[1] + sun[2]) / norm
-    shade = 0.55 + 0.6 * np.clip(lit, 0.0, 1.0)
+    shade = 0.82 + 0.35 * np.clip(lit, 0.0, 1.0)
     return np.clip(rgb * shade[..., None], 0.0, 1.0).astype(np.float32)
-
-
-_VERT = """#version 430
-in vec4 p3d_Vertex;
-uniform mat4 p3d_ModelViewProjectionMatrix;
-uniform mat4 p3d_ModelMatrix;
-uniform struct {
-    sampler2D data_texture;
-    sampler2D heightfield;
-    int view_index;
-    int terrain_size;
-    int chunk_size;
-} ShaderTerrainMesh;
-out vec2 terrain_uv;
-out vec3 world_pos;
-void main() {
-    vec4 chunk = texelFetch(ShaderTerrainMesh.data_texture,
-                            ivec2(gl_InstanceID, ShaderTerrainMesh.view_index), 0);
-    vec3 pos = p3d_Vertex.xyz * chunk.z;
-    pos.xy += chunk.xy;
-    terrain_uv = pos.xy;
-    pos.z = textureLod(ShaderTerrainMesh.heightfield, terrain_uv, 0).x;
-    world_pos = (p3d_ModelMatrix * vec4(pos, 1.0)).xyz;
-    gl_Position = p3d_ModelViewProjectionMatrix * vec4(pos, 1.0);
-}
-"""
-
-_FRAG = """#version 430
-in vec2 terrain_uv;
-in vec3 world_pos;
-uniform sampler2D colormap;
-uniform vec3 wspos_camera;
-uniform float fog_density;
-out vec4 frag_color;
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float vnoise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-}
-void main() {
-    vec3 col = texture(colormap, terrain_uv).rgb;
-    float d = distance(wspos_camera, world_pos);
-    float detail = 0.5 * vnoise(world_pos.xy * 0.08) + 0.3 * vnoise(world_pos.xy * 0.6) + 0.2 * vnoise(world_pos.xy * 4.0);
-    col *= mix(0.85, 1.12, detail * smoothstep(8000.0, 500.0, d) + 0.5 * (1.0 - smoothstep(8000.0, 500.0, d)));
-    float fog = 1.0 - exp(-pow(d * fog_density, 1.6));
-    frag_color = vec4(mix(col, vec3(0.66, 0.76, 0.88), clamp(fog, 0.0, 1.0)), 1.0);
-}
-"""
 
 
 def _next_pow2_at_least(n: int) -> int:
@@ -301,6 +277,8 @@ class Terrain:
     Config keys (all optional): ``[location] dem_path, runway, runway_heading_deg,
     runway_length_m, runway_width_m, procedural_size_km``; ``[graphics]
     terrain_size_m, view_distance_m, terrain_backend ("geomip" default | "shader" experimental)``.
+    Visual keys (``sun_*``, ``fog_*``, ``imagery``, ``detail_strength``, ``terrain_sun_color``,
+    ``terrain_ambient``) are read with defaults; see ``f22sim/shaders/material.py``.
     """
 
     def __init__(self, base: Any, config: Mapping[str, Any], frame: LocalFrame) -> None:
@@ -314,8 +292,11 @@ class Terrain:
             float(loc.get("runway_width_m", 60.0)),
         )
         self.view_distance_m = float(gfx.get("view_distance_m", 60000.0))
+        self._gfx = gfx
         self._geomip: Any = None
         self.backend = "none"
+        self.surface = "none"
+        self.dem_path: Path | None = None
 
         field = self._load_field(loc)
         if self._runway.enabled:
@@ -335,6 +316,12 @@ class Terrain:
 
     def update(self, camera_pos: Any) -> None:
         """Per-frame LOD update. ShaderTerrainMesh LOD is automatic; GeoMip needs the focal point."""
+        from panda3d.core import Vec3
+
+        cam = Vec3(float(camera_pos[0]), float(camera_pos[1]), float(camera_pos[2]))
+        mesh = getattr(self, "_mesh_np", None)
+        if mesh is not None and not mesh.is_empty():
+            mesh.set_shader_input("wspos_camera", cam)
         if self._geomip is None:
             return
         x, y = float(camera_pos[0]), float(camera_pos[1])
@@ -345,6 +332,7 @@ class Terrain:
     def _load_field(self, loc: Mapping[str, Any]) -> Heightfield:
         path = resolve_dem_path(str(loc.get("dem_path", "data/sample_dem.tif")))
         if path.exists():
+            self.dem_path = path
             return load_heightfield(path, self.frame)
         log.warning("DEM %s not found; using procedural terrain", path)
         return _load_procedural(self.frame, float(loc.get("procedural_size_km", 40.0)), 30.0,
@@ -388,7 +376,7 @@ class Terrain:
                 log.exception("ShaderTerrainMesh failed; falling back to GeoMipTerrain")
                 for child in self.node.get_children():
                     child.remove_node()
-        self._build_geomip(field, size_m)
+        self._build_geomip(base, field, size_m)
         self.backend = "geomip"
 
     def _color_texture(self, heights: np.ndarray, step: float) -> Any:
@@ -411,8 +399,44 @@ class Terrain:
         tex.set_anisotropic_degree(8)
         return tex
 
+    def _imagery_frame(self, x_start: float, y_start: float, step: float, n: int) -> tuple[tuple[float, float], tuple[float, float]]:
+        """Local-metre UV frame covering the DEM raster (or the mesh, if there is no file)."""
+        if self.dem_path is not None:
+            try:
+                west, south, east, north = geographic_bounds(self.dem_path)
+                x0, y0 = self.frame.to_local(south, west)
+                x1, y1 = self.frame.to_local(north, east)
+                return (x0, y0), (x1 - x0, y1 - y0)
+            except Exception:  # noqa: BLE001 - a bad sidecar raster must not kill the mesh
+                log.exception("DEM bounds unavailable; imagery UV falls back to the mesh square")
+        span = max((n - 1) * step, 1.0)
+        return (x_start, y_start), (span, span)
+
+    def _apply_surface(self, base: Any, np_mesh: Any, heights: np.ndarray, x_start: float,
+                       y_start: float, step: float, vertex_shader: str) -> None:
+        from .shaders.material import bind_terrain_material, imagery_sidecar
+
+        n = int(heights.shape[0])
+        origin, span = self._imagery_frame(x_start, y_start, step, n)
+        sidecar = imagery_sidecar(self.dem_path) if self.dem_path is not None else None
+        try:
+            self.surface = bind_terrain_material(
+                np_mesh, base=base, vertex_shader=vertex_shader, origin_xy=origin, span_xy=span,
+                elev_min=float(heights.min()), elev_span=float(heights.max() - heights.min()),
+                view_distance=self.view_distance_m, gfx=self._gfx, imagery_path=sidecar,
+            )
+            log.info("Terrain surface: %s%s", self.surface, f" ({sidecar.name})" if sidecar and self.surface == "imagery" else "")
+            return
+        except Exception:  # noqa: BLE001 - baked colormap still draws if GLSL fails
+            log.exception("Terrain surface shader failed; using baked colormap")
+        np_mesh.set_shader_off(1)
+        from panda3d.core import TextureStage
+
+        np_mesh.set_texture(TextureStage.get_default(), self._color_texture(heights[: max(n - 1, 1), : max(n - 1, 1)], step))
+        self.surface = "colormap"
+
     def _build_shader_mesh(self, base: Any, field: Heightfield, size_m: float | None) -> None:
-        from panda3d.core import SamplerState, Shader, ShaderTerrainMesh, Texture
+        from panda3d.core import SamplerState, ShaderTerrainMesh, Texture
 
         n = self._mesh_resolution(field, size_m)
         heights, x_start, y_start, step = self._grid_samples(field, size_m, n)
@@ -436,17 +460,11 @@ class Terrain:
         extent = n * step  # texel i is centred on x_start + i*step
         np_mesh.set_pos(x_start - 0.5 * step, y_start - 0.5 * step, h_min)
         np_mesh.set_scale(extent, extent, h_range)
-        shader = Shader.make(Shader.SL_GLSL, _VERT, _FRAG)
-        if shader is None:
-            raise RuntimeError("terrain shader failed to compile")
-        np_mesh.set_shader(shader)
-        np_mesh.set_shader_input("colormap", self._color_texture(heights, step))
-        np_mesh.set_shader_input("fog_density", 1.0 / max(self.view_distance_m, 1000.0))
-        np_mesh.set_shader_input("camera", base.camera)
+        self._apply_surface(base, np_mesh, heights, x_start, y_start, step, "terrain_stm.vert.glsl")
         self._mesh_np = np_mesh
 
-    def _build_geomip(self, field: Heightfield, size_m: float | None) -> None:
-        from panda3d.core import GeoMipTerrain, PNMImage, Texture, TextureStage
+    def _build_geomip(self, base: Any, field: Heightfield, size_m: float | None) -> None:
+        from panda3d.core import GeoMipTerrain, PNMImage, Texture
 
         n = self._mesh_resolution(field, size_m) + 1  # 2^k + 1 required
         heights, x_start, y_start, step = self._grid_samples(field, size_m, n)
@@ -470,8 +488,7 @@ class Terrain:
         root.reparent_to(self.node)
         root.set_pos(x_start, y_start, h_min)
         root.set_scale(step, step, h_range)
-        root.set_texture(TextureStage.get_default(), self._color_texture(heights[: n - 1, : n - 1], step))
-        root.set_tex_scale(TextureStage.get_default(), 1.0, 1.0)
+        self._apply_surface(base, root, heights, x_start, y_start, step, "terrain_geomip.vert.glsl")
         self._geomip = gm
         self._geomip_origin = (x_start, y_start, step)
         self._geomip_h = (h_min, h_range)
@@ -483,28 +500,30 @@ class Terrain:
 
     # -- runway ----------------------------------------------------------- #
     def _build_runway(self) -> None:
-        from panda3d.core import CardMaker, NodePath
+        from panda3d.core import CardMaker, NodePath, TextureStage
+
+        from .shaders.material import runway_texture
 
         rw = self._runway
+        lift_m = 0.55
         root = NodePath("runway")
         root.reparent_to(self.node)
-        root.set_pos(0.0, 0.0, self.elevation_at_origin)
+        root.set_pos(0.0, 0.0, self.elevation_at_origin + lift_m)
         root.set_h(-rw.heading_deg)
-        root.set_light_off()
-        root.set_shader_off()
+        root.set_light_off(1)
+        root.set_shader_off(1)
+        root.set_two_sided(True)
+        root.set_bin("fixed", 30)
 
-        def strip(name: str, width: float, length: float, color: tuple[float, float, float], dz: float,
-                  offset: int, y_center: float = 0.0) -> None:
-            cm = CardMaker(name)
-            cm.set_frame(-width / 2, width / 2, -length / 2, length / 2)
-            card = root.attach_new_node(cm.generate())
-            card.set_p(-90)  # lay the XZ card flat, local +Z -> +Y
-            card.set_pos(0.0, y_center, dz)
-            card.set_color(*color, 1.0)
-            card.set_depth_offset(offset)
-
-        strip("runway-asphalt", rw.width_m, rw.length_m, (0.16, 0.16, 0.17), 0.25, 2)
-        strip("runway-centerline", 1.0, rw.length_m * 0.9, (0.92, 0.92, 0.88), 0.30, 3)
-        strip("runway-threshold-a", rw.width_m * 0.8, 3.0, (0.92, 0.92, 0.88), 0.30, 3, rw.length_m / 2 - 20.0)
-        strip("runway-threshold-b", rw.width_m * 0.8, 3.0, (0.92, 0.92, 0.88), 0.30, 3, -rw.length_m / 2 + 20.0)
+        cm = CardMaker("runway-pavement")
+        cm.set_frame(-rw.width_m / 2, rw.width_m / 2, -rw.length_m / 2, rw.length_m / 2)
+        cm.set_has_uvs(True)
+        card = root.attach_new_node(cm.generate())
+        card.set_p(-90)
+        card.set_depth_write(True, 1)
+        card.set_depth_offset(40)
+        card.set_pos(0.0, 0.0, 0.0)
+        stage = TextureStage("runway-albedo")
+        card.set_texture(stage, runway_texture())
+        card.set_color(1.0, 1.0, 1.0, 1.0)
         self.runway_node = root
