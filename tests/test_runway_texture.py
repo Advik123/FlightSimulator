@@ -18,7 +18,7 @@ def test_no_long_white_run_along_any_column():
     """A touchdown-zone stripe once ran ~560 m (225 rows) as a solid white band."""
     lum = runway_card_array(_runway_array()).mean(axis=2) / 255.0
     white = lum > 0.9
-    for col in range(white.shape[1]):
+    for col in range(8, white.shape[1] - 8):  # skip the continuous edge lines
         run = best = 0
         for v in white[:, col]:
             run = run + 1 if v else 0
