@@ -22,8 +22,8 @@ py -3.13 -m venv .venv
 .venv\Scripts\python main.py
 ```
 
-The jet starts on runway 04R at Edwards AFB, CA (`on_runway = true` in `config.toml`).
-Set `on_runway = false` for an airborne start over the base.
+The jet starts at the 04R threshold position at Edwards AFB, CA, resting on the flat ground
+(`on_runway = true` in `config.toml`). Set `on_runway = false` for an airborne start over the base.
 
 The terrain is a **flat placeholder** at 702 m MSL (`[terrain] flat_elevation_m` in
 `config.toml`). The Edwards DEM and imagery were removed and will be reworked later.

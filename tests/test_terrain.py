@@ -3,14 +3,13 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from panda3d.core import GeomVertexReader, Vec3
+from panda3d.core import GeomVertexReader
 
 from f22sim.config import DEFAULTS, load_config
 from f22sim.terrain import (
     DEFAULT_FLAT_ELEVATION_M,
     GROUND_CELL_M,
     GROUND_EXTENT_M,
-    RUNWAY_LIFT_M,
     VIEW_DISTANCE_M,
     FlatTerrain,
     _ground_geom_node,
@@ -19,12 +18,8 @@ from f22sim.terrain import (
 from tests.conftest import ROOT
 
 
-def _config(elevation: float | None = None, **location) -> dict:
-    cfg = {"location": {"runway": True, "runway_heading_deg": 90.0,
-                        "runway_length_m": 1000.0, "runway_width_m": 40.0, **location}}
-    if elevation is not None:
-        cfg["terrain"] = {"flat_elevation_m": elevation}
-    return cfg
+def _config(elevation: float | None = None) -> dict:
+    return {} if elevation is None else {"terrain": {"flat_elevation_m": elevation}}
 
 
 def _triangle_normals(geom_node) -> list[np.ndarray]:
@@ -113,35 +108,8 @@ def test_ground_texture_repeats_with_mipmaps_and_anisotropy():
     assert tex.get_anisotropic_degree() == 16
 
 
-def test_runway_card_sits_just_above_ground_and_faces_up(panda_base):
-    t = FlatTerrain(panda_base, _config(elevation=702.0, runway_heading_deg=90.0))
-    rw = t.runway_node
-    assert rw.get_z(panda_base.render) == pytest.approx(702.0 + RUNWAY_LIFT_M, abs=1e-4)
-    assert 0.0 < RUNWAY_LIFT_M <= 0.1
-    card = rw.find("**/runway-pavement")
-    up = panda_base.render.get_relative_vector(card, Vec3(0, -1, 0))
-    assert up.z > 0.99
-    assert not card.get_two_sided()
-    t.node.remove_node()
-
-
-def test_runway_heading_follows_config(panda_base):
-    t = FlatTerrain(panda_base, _config(elevation=702.0, runway_heading_deg=90.0))
-    p_end = panda_base.render.get_relative_point(t.runway_node, (0, 500, 0))
-    assert p_end[0] == pytest.approx(500.0, abs=1e-3) and p_end[1] == pytest.approx(0.0, abs=1e-3)
-    t.node.remove_node()
-
-
-def test_runway_disabled_has_no_runway_node(panda_base):
-    t = FlatTerrain(panda_base, _config(elevation=702.0, runway=False))
+def test_terrain_builds_only_the_ground_plane(panda_base):
+    t = FlatTerrain(panda_base, _config(elevation=702.0))
+    assert [child.get_name() for child in t.node.get_children()] == ["ground"]
     assert not hasattr(t, "runway_node")
     t.node.remove_node()
-
-
-def test_runway_texture_material_exists():
-    from f22sim.shaders.material import RUNWAY_PATH, runway_texture
-
-    tex = runway_texture()
-    assert tex is not None
-    assert RUNWAY_PATH.is_file()
-    assert RUNWAY_PATH.stat().st_size > 256

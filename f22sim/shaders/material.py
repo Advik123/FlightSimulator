@@ -1,4 +1,4 @@
-"""Shared graphics helpers: sun/colour config readers, ground and runway textures.
+"""Shared graphics helpers: sun/colour config readers and the ground texture.
 
 Graphics keys (all optional, read with defaults so ``config.toml`` can omit them):
 
@@ -17,8 +17,6 @@ import numpy as np
 log = logging.getLogger(__name__)
 
 SHADER_DIR = Path(__file__).resolve().parent
-ASSETS = SHADER_DIR.parent.parent / "assets"
-RUNWAY_PATH = ASSETS / "runway_pavement.png"
 
 GROUND_TEX_PX = 512
 GROUND_ALBEDO = (0.47, 0.42, 0.32)
@@ -111,51 +109,6 @@ def _ground_array(size: int = GROUND_TEX_PX) -> np.ndarray:
     return (np.clip(rgb, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
 
 
-def _runway_array(length_px: int = 2048, width_px: int = 256) -> np.ndarray:
-    """Concrete runway strip: edge lines, centerline, thresholds, TDZ, designators."""
-    rng = np.random.default_rng(42)
-    y = np.linspace(0.0, 1.0, width_px, dtype=np.float32)
-    x = np.linspace(0.0, 1.0, length_px, dtype=np.float32)
-    xx, yy = np.meshgrid(x, y)
-    fine = rng.random((width_px, length_px), dtype=np.float32) * 0.06
-    coarse = np.resize(tileable_noise(max(length_px, width_px), 8, 5), (width_px, length_px))
-    concrete = 0.52 + fine + (coarse - 0.5) * 0.08
-    stripe = np.zeros_like(concrete)
-    edge = np.abs(yy - 0.5) > 0.485
-    stripe[edge] = 1.0
-    center = np.abs(xx * length_px % 24.0 - 12.0) < 7.0
-    stripe[center & (np.abs(yy - 0.5) < 0.004)] = 1.0
-    for end in (0.03, 0.97):
-        bx = int(end * length_px)
-        stripe[:, max(0, bx - 3):bx + 3] = np.maximum(stripe[:, max(0, bx - 3):bx + 3], 0.85)
-        inward = 1 if end < 0.5 else -1
-        for station_px in (120, 180, 240):
-            start = bx + inward * station_px
-            lo, hi = sorted((start, start + inward * 10))
-            for off in (-0.1, 0.1):
-                stripe[(yy > 0.5 + off - 0.02) & (yy < 0.5 + off + 0.02) & (xx * length_px >= lo) & (xx * length_px < hi)] = 1.0
-    base = np.clip(concrete * (1.0 - stripe * 0.55) + stripe * 0.95, 0.0, 1.0)
-    rgb = np.stack([base, base * 0.99, base * 0.97], axis=-1)
-    return (rgb * 255.0 + 0.5).astype(np.uint8)
-
-
-def _write_png(path: Path, rgb: np.ndarray) -> None:
-    import struct
-    import zlib
-
-    height, width, _ = rgb.shape
-    raw = b"".join(b"\x00" + rgb[y].tobytes() for y in range(height))
-
-    def chunk(tag: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-
-    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(png)
-
-
-_RUNWAY_TEX: Any = None
 _GROUND_TEX: Any = None
 
 
@@ -175,31 +128,6 @@ def _texture_from_rgb(name: str, rgb: np.ndarray, *, repeat: bool = False, aniso
     tex.set_magfilter(SamplerState.FT_linear)
     tex.set_anisotropic_degree(anisotropy)
     return tex
-
-
-def runway_card_array(rgb: np.ndarray) -> np.ndarray:
-    """Transpose the (width, length) strip so U runs across the card and V along it.
-
-    The runway card maps U across its 91 m width and V along its 5 km length, while
-    ``_runway_array`` lays the length along image X; without this the edge-line rows
-    stretch into ~800 m white bands across the runway.
-    """
-    return np.swapaxes(rgb, 0, 1)
-
-
-def runway_texture() -> Any:
-    """Tileable runway albedo along the strip long axis (cached on disk)."""
-    global _RUNWAY_TEX
-    if _RUNWAY_TEX is not None:
-        return _RUNWAY_TEX
-    rgb = _runway_array()
-    if not RUNWAY_PATH.is_file():
-        try:
-            _write_png(RUNWAY_PATH, rgb)
-        except OSError:
-            log.warning("Could not write %s", RUNWAY_PATH)
-    _RUNWAY_TEX = _texture_from_rgb("runway-pavement", np.ascontiguousarray(runway_card_array(rgb)))
-    return _RUNWAY_TEX
 
 
 def ground_texture() -> Any:
