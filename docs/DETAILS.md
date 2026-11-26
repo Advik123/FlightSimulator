@@ -36,7 +36,7 @@ All keys are optional; missing ones use defaults.
 | `[location]` | `name`, `origin_lat`, `origin_lon`, `dem_path`, `runway`, `runway_heading_deg`, `runway_length_m`, `runway_width_m` |
 | `[start]` | `lat`, `lon` (default: origin), `alt_msl_m`, `heading_deg`, `speed_kts`, `on_runway` |
 | `[graphics]` | `width`, `height`, `fullscreen`, `terrain_size_m`, `view_distance_m` |
-| `[flight]` | `jsbsim_model`, `rate_hz` |
+| `[flight]` | `jsbsim_model` (`"f16"` default, or `"f22"` legacy), `rate_hz` |
 | `[input]` | `joystick`, `mouse_flight` |
 | `[model]` | `glb_path` |
 
@@ -125,6 +125,9 @@ need them:
 - Subsystems that fail to import are replaced by minimal fallbacks (flat ground, kinematic
   flight, keyboard-only input, no HUD/animation); check the startup log line.
 - Terrain is a single 3DEP DEM tile; outside it the terrain is clamped/procedural.
-- Flight model is the bundled JSBSim F-22 (patched `f22.xml` in `f22sim/jsbsim_data`);
-  handling is approximate.
+- Flight dynamics and fly-by-wire control laws default to JSBSim's official built-in
+  **F-16A** (`aircraft/f16` from the `jsbsim` package, including its G-load/alpha/roll-rate/yaw
+  FCS and F100-PW-229 turbine), while keeping the F-22 visuals, mesh, and HUD. The legacy
+  bundled community F-22 model (`f22sim/jsbsim_data/aircraft/f22/f22.xml`) is retained and
+  can be selected via `[flight] jsbsim_model = "f22"` in `config.toml`.
 - `requirements.txt` also lists `pytest` (dev) and `rasterio` (DEM loading).

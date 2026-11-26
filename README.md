@@ -25,6 +25,11 @@ py -3.13 -m venv .venv
 The jet starts on runway 04R at Edwards AFB, CA (`on_runway = true` in `config.toml`).
 Set `on_runway = false` for an airborne start over the base.
 
+Flight dynamics and fly-by-wire control laws use JSBSim's official built-in **F-16**
+(`aircraft/f16`, loaded from the `jsbsim` package) while preserving the F-22 visual
+model, HUD, and presentation. To switch back to the legacy bundled community F-22
+model, set `jsbsim_model = "f22"` under `[flight]` in `config.toml`.
+
 ## Controls
 
 | Key | Action |

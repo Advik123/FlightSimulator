@@ -50,7 +50,7 @@ Joystick/gamepad: unchanged — linear axis with deadzone + `expo` (not `keyboar
 
 ## `config.toml` — `[flight]`
 
-Speed-dependent scaling runs in `FlightModel._apply_controls` before elevator/aileron commands reach the F-22 pitch-rate FCS.
+Speed-dependent scaling runs in `FlightModel._apply_controls` before elevator/aileron commands reach the JSBSim FCS (JSBSim's built-in F-16 FBW FCS by default, or the legacy bundled F-22 FCS when `jsbsim_model = "f22"`).
 
 | Key | Default | Description |
 |-----|---------|-------------|
