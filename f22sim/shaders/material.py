@@ -131,7 +131,7 @@ def _detail_array() -> np.ndarray:
     return (np.clip(rgb, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
 
 
-def _runway_array(length_px: int = 2048, width_px: int = 72) -> np.ndarray:
+def _runway_array(length_px: int = 2048, width_px: int = 256) -> np.ndarray:
     """Concrete runway strip: edge lines, centerline, thresholds, TDZ, designators."""
     rng = np.random.default_rng(42)
     y = np.linspace(0.0, 1.0, width_px, dtype=np.float32)
@@ -141,16 +141,19 @@ def _runway_array(length_px: int = 2048, width_px: int = 72) -> np.ndarray:
     coarse = np.resize(_tile_noise(max(length_px, width_px), 8, 5), (width_px, length_px))
     concrete = 0.52 + fine + (coarse - 0.5) * 0.08
     stripe = np.zeros_like(concrete)
-    edge = np.abs(yy - 0.5) > 0.42
+    edge = np.abs(yy - 0.5) > 0.485
     stripe[edge] = 1.0
-    center = np.abs(xx * length_px % 60.0 - 30.0) < 1.5
-    stripe[center & (np.abs(yy - 0.5) < 0.02)] = 1.0
+    center = np.abs(xx * length_px % 24.0 - 12.0) < 7.0
+    stripe[center & (np.abs(yy - 0.5) < 0.004)] = 1.0
     for end in (0.03, 0.97):
         bx = int(end * length_px)
-        stripe[:, max(0, bx - 8):bx + 8] = np.maximum(stripe[:, max(0, bx - 8):bx + 8], 0.85)
-        tdz = (xx > end - 0.08) & (xx < end + 0.08) if end < 0.5 else (xx < end + 0.08) & (xx > end - 0.08)
-        for off in (-0.02, 0.0, 0.02):
-            stripe[tdz & (np.abs(yy - (0.5 + off)) < 0.018)] = 1.0
+        stripe[:, max(0, bx - 3):bx + 3] = np.maximum(stripe[:, max(0, bx - 3):bx + 3], 0.85)
+        inward = 1 if end < 0.5 else -1
+        for station_px in (120, 180, 240):
+            start = bx + inward * station_px
+            lo, hi = sorted((start, start + inward * 10))
+            for off in (-0.1, 0.1):
+                stripe[(yy > 0.5 + off - 0.02) & (yy < 0.5 + off + 0.02) & (xx * length_px >= lo) & (xx * length_px < hi)] = 1.0
     base = np.clip(concrete * (1.0 - stripe * 0.55) + stripe * 0.95, 0.0, 1.0)
     rgb = np.stack([base, base * 0.99, base * 0.97], axis=-1)
     return (rgb * 255.0 + 0.5).astype(np.uint8)
@@ -191,6 +194,16 @@ def _texture_from_rgb(name: str, rgb: np.ndarray) -> Any:
     return tex
 
 
+def runway_card_array(rgb: np.ndarray) -> np.ndarray:
+    """Transpose the (width, length) strip so U runs across the card and V along it.
+
+    The runway card maps U across its 91 m width and V along its 5 km length, while
+    ``_runway_array`` lays the length along image X; without this the edge-line rows
+    stretch into ~800 m white bands across the runway.
+    """
+    return np.swapaxes(rgb, 0, 1)
+
+
 def runway_texture() -> Any:
     """Tileable runway albedo along the strip long axis (cached on disk)."""
     global _RUNWAY_TEX
@@ -202,7 +215,7 @@ def runway_texture() -> Any:
             _write_png(RUNWAY_PATH, rgb)
         except OSError:
             log.warning("Could not write %s", RUNWAY_PATH)
-    _RUNWAY_TEX = _texture_from_rgb("runway-pavement", rgb)
+    _RUNWAY_TEX = _texture_from_rgb("runway-pavement", np.ascontiguousarray(runway_card_array(rgb)))
     return _RUNWAY_TEX
 
 
