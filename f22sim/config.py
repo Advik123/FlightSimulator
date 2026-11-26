@@ -21,7 +21,6 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "name": "Edwards AFB, CA",
         "origin_lat": EDWARDS_LAT,
         "origin_lon": EDWARDS_LON,
-        "dem_path": "data/edwards_dem.tif",
         "runway": True,
         "runway_heading_deg": 58.0,
         "runway_length_m": 5119.0,
@@ -34,12 +33,11 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "speed_kts": 250.0,
         "on_runway": False,
     },
+    "terrain": {"flat_elevation_m": 702.0},
     "graphics": {
         "width": 1600,
         "height": 900,
         "fullscreen": False,
-        "terrain_size_m": 60000.0,
-        "view_distance_m": 30000.0,
     },
     "flight": {"jsbsim_model": "f16", "rate_hz": 120},
     "input": {"joystick": True, "mouse_flight": False},
@@ -77,8 +75,7 @@ def validate_config(cfg: dict) -> dict:
     _require_number(cfg, "start", "speed_kts", 0.0, 2000.0)
     _require_number(cfg, "graphics", "width", 320, 16384)
     _require_number(cfg, "graphics", "height", 240, 16384)
-    _require_number(cfg, "graphics", "terrain_size_m", 1000.0, 1.0e6)
-    _require_number(cfg, "graphics", "view_distance_m", 500.0, 1.0e6)
+    _require_number(cfg, "terrain", "flat_elevation_m", -500.0, 9000.0)
     _require_number(cfg, "flight", "rate_hz", 10, 1000)
     return cfg
 

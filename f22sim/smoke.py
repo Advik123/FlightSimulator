@@ -91,8 +91,8 @@ def smoke(config: dict, out_dir: Path) -> int:
         app = SimApp(cfg, offscreen=True)
         tag = "runway" if on_runway else "air"
         impl = app.implementations()
-        _check(results, f"{tag}: real subsystems", all("fallbacks" not in v and v != "none" for v in impl.values())
-               and "geomip" in impl["terrain"], str(impl))
+        _check(results, f"{tag}: real subsystems", all("fallbacks" not in v and v != "none" for v in impl.values()),
+               str(impl))
         script = Script(app)
         script.set(gear_down=True)
         if on_runway:

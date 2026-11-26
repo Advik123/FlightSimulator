@@ -1,1 +1,1 @@
-"""GLSL terrain and sky shaders, plus the small Python helpers that bind them."""
+"""GLSL sky shaders plus the shared texture and graphics-config helpers in ``material.py``."""

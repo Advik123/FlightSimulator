@@ -340,3 +340,35 @@ def test_crash_into_terrain_is_clamped():
     s = _run(model, 2.0, ControlInputs(throttle=0.8, gear_down=False))
     assert s.crashed or s.alt_msl_m >= 3100.0 - 1.0
     assert _finite_state(s)
+
+
+FLAT_ELEVATION_M = 702.0
+
+
+def test_ground_spawn_on_flat_ground_rests_on_gear_with_zero_rates():
+    model = _make(terrain=lambda x, y: FLAT_ELEVATION_M)
+    s = model.reset(*ORIGIN, FLAT_ELEVATION_M, 58.0, 0.0, True)
+    assert s.on_ground and s.gear_pos == 1.0
+    assert 1.0 < model.cg_height_m < 2.5
+    assert s.alt_msl_m - model.cg_height_m == pytest.approx(FLAT_ELEVATION_M, abs=0.01)
+    assert abs(s.roll_deg) < 0.1
+    assert abs(s.pitch_deg) < 0.5
+    assert s.ias_kts < 0.1
+    f = model._fdm
+    for name in ("velocities/p-rad_sec", "velocities/q-rad_sec", "velocities/r-rad_sec"):
+        assert abs(f[name]) < 1e-4, name
+    assert abs(f["velocities/vt-fps"]) < 1e-2
+    assert abs(f["velocities/h-dot-fps"]) < 1e-2
+
+
+def test_airborne_over_flat_ground_never_crashes():
+    model = _make(terrain=lambda x, y: FLAT_ELEVATION_M)
+    start = model.reset(*ORIGIN, 1500.0, 58.0, 250.0, False)
+    ctl = ControlInputs(throttle=model.trim_throttle, gear_down=False)
+    s = start
+    for _ in range(120 * 60):
+        s = model.step(1 / 60, ctl)
+        assert not s.crashed
+    assert not model.crashed
+    assert s.alt_agl_m > 500.0
+    assert abs(s.alt_msl_m - 1500.0) < 300.0

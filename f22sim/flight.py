@@ -43,7 +43,7 @@ DEFAULT_RATE_HZ = 120.0
 MAX_FRAME_DT_S = 0.1          # longest wall dt we try to simulate in one call
 MAX_SURFACE_DEFLECTION_TEF_DEG = 30.0
 F16_MAX_AILERON_RAD = 0.375
-GROUND_SETTLE_S = 0.5
+GROUND_SETTLE_S = 3.0
 TRIM_ITERATIONS = 6
 TRIM_RUN_S = 3.0
 
@@ -386,14 +386,14 @@ class FlightModel:
         self._apply_ic(lat, lon, start_alt, terrain_m, heading_deg, speed_kts, True)
         drop_m = self._min_gear_agl_ft() * FT_TO_M
         self._apply_ic(lat, lon, start_alt - drop_m, terrain_m, heading_deg, speed_kts, True)
-        self.cg_height_m = max(0.0, self._fdm["position/h-agl-ft"] * FT_TO_M)
-        self._ground_offset_m = self.cg_height_m
         f = self._fdm
         self._set_throttle(0.0)
         self._set_brakes(1.0)
         for _ in range(int(GROUND_SETTLE_S * self._rate_hz)):
             f.run()
         self._set_brakes(0.0)
+        self.cg_height_m = max(0.0, f["position/h-agl-ft"] * FT_TO_M)
+        self._ground_offset_m = self.cg_height_m
         self.trim_info = {"mode": "ground", "settled_s": GROUND_SETTLE_S}
 
     def _reset_airborne(

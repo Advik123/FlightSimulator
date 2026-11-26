@@ -1,6 +1,5 @@
 """Minimal stand-ins used by ``app.py`` when an optional subsystem is missing.
 
-* ``FlatTerrain``   - flat green ground plane that follows the camera.
 * ``KinematicFlight`` - simple kinematic flight driven by ``ControlInputs``.
 * ``KeyboardInput`` - keyboard-only ``InputManager`` replacement.
 
@@ -11,7 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from panda3d.core import CardMaker, KeyboardButton, NodePath, Vec3
+from panda3d.core import KeyboardButton, Vec3
 
 try:
     from f22sim.types import AircraftState, ControlInputs
@@ -68,28 +67,6 @@ KTS_TO_MPS = 0.514444
 
 def _clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
-
-
-class FlatTerrain:
-    """Flat green ground at a fixed MSL elevation."""
-
-    def __init__(self, base, config: dict, frame=None, elevation_m: float = 0.0) -> None:
-        self.elevation_at_origin = elevation_m
-        self._z = elevation_m
-        size = float(config["graphics"]["view_distance_m"]) * 2.5
-        cm = CardMaker("flat_ground")
-        cm.set_frame(-size, size, -size, size)
-        self.node: NodePath = base.render.attach_new_node(cm.generate())
-        self.node.set_p(-90)
-        self.node.set_pos(0, 0, elevation_m)
-        self.node.set_color(0.25, 0.45, 0.2, 1)
-        self.node.set_light_off()
-
-    def height_at(self, x_m: float, y_m: float) -> float:
-        return self._z
-
-    def update(self, camera_pos) -> None:
-        self.node.set_pos(camera_pos.x, camera_pos.y, self._z)
 
 
 class KinematicFlight:

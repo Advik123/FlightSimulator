@@ -5,7 +5,6 @@ name = "Edwards AFB, CA"
 # Runway 04R/22L center (OurAirports KEDW 05R/23L pavement; same as FAA 04R/22L)
 origin_lat = 34.906712
 origin_lon = -117.881189
-dem_path = "data/edwards_dem.tif"
 runway = true
 runway_heading_deg = 58.0    # true heading, 04R (OurAirports le_heading_degT)
 runway_length_m = 5119.0     # 16,798 ft per OurAirports runways.csv
@@ -16,7 +15,7 @@ runway_width_m = 91.44       # 300 ft
 lat = 34.894565
 lon = -117.905000
 heading_deg = 58.0
-alt_msl_m = 1500.0             # used when on_runway = false (ground alt from DEM when true)
+alt_msl_m = 1500.0             # used when on_runway = false (ground alt from [terrain] when true)
 speed_kts = 250.0
 on_runway = true
 
@@ -28,15 +27,14 @@ on_runway = true
 # speed_kts = 250.0
 # on_runway = false
 
+[terrain]
+# Flat placeholder ground. 702 m is the Edwards runway 04R elevation.
+flat_elevation_m = 702.0
+
 [graphics]
 width = 1600
 height = 900
 fullscreen = false
-terrain_size_m = 80000
-view_distance_m = 45000
-# Satellite drape when data/<dem>_imagery.jpg exists
-imagery = true
-detail_strength = 0.18              # close-up terrain grain, 0..1
 contact_shadow = true               # soft oval under the jet on the ground
 aircraft_exposure = 2.6             # brightens dark F-22 albedo under fixed-function lights
 # Scene sun / fill (degrees: heading 0 = north, pitch negative = down)
@@ -45,13 +43,10 @@ sun_pitch_deg = -32.0
 sun_color = [1.55, 1.38, 1.15]
 ambient_color = [0.88, 0.85, 0.78]
 fill_color = [0.55, 0.58, 0.64]
-# Terrain shader lights (splat path; imagery uses the same fog)
-terrain_sun_color = [1.08, 0.98, 0.84]
-terrain_ambient = [0.50, 0.46, 0.40]
-# Haze and sky gradient (RGB 0..1)
+# Haze and sky gradient (RGB 0..1). Ratios are fractions of the terrain view distance (50 km).
 fog_color = [0.83, 0.71, 0.56]
-fog_start_ratio = 0.12              # fraction of view_distance_m
-fog_end_ratio = 0.96
+fog_start_ratio = 0.12
+fog_end_ratio = 0.8                 # 40 km: haze is opaque where the 80 km ground plane ends
 horizon_color = [0.83, 0.71, 0.56]
 zenith_color = [0.26, 0.48, 0.84]
 
