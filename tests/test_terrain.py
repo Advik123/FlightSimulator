@@ -275,3 +275,53 @@ def test_runway_card_is_one_sided_and_hugs_the_carved_strip(base, tilted_dem, fr
     assert t.runway_node.get_z(base.render) - t.elevation_at_origin == pytest.approx(RUNWAY_LIFT_M, abs=1e-3)
     assert RUNWAY_LIFT_M <= 0.05
 
+
+
+def test_runway_pad_is_flat_at_runway_elevation():
+    n = 601
+    xs = np.arange(n, dtype=np.float32) * 10.0 - 3000.0
+    field = Heightfield(np.add.outer(0.2 * xs, 0.3 * xs) + 500.0, xs[0], xs[0], 10.0, 10.0)
+    flat = field.with_runway(0.0, 2000.0, 60.0, pad_m=200.0)
+    elev = flat.height_at(0.0, 0.0)
+    for y in (-1190.0, -1000.0, 0.0, 999.0, 1190.0):
+        assert flat.height_at(0.0, y) == pytest.approx(elev, abs=1e-3)
+    assert flat.height_at(0.0, 1400.0) != pytest.approx(elev, abs=1e-2)
+
+
+def _geomip_triangles(root) -> int:
+    count = 0
+    for gn in root.find_all_matches("**/+GeomNode"):
+        for gi in range(gn.node().get_num_geoms()):
+            geom = gn.node().get_geom(gi)
+            for pi in range(geom.get_num_primitives()):
+                count += geom.get_primitive(pi).get_num_primitives()
+    return count
+
+
+def test_geomip_refines_near_focal_point(base):
+    path = ROOT / "data" / "edwards_dem.tif"
+    if not path.exists():
+        pytest.skip("repo DEM edwards_dem.tif not present")
+    frame = LocalFrame(34.906712, -117.881189)
+    t = Terrain(base, _config(str(path)), frame)
+    assert t._mesh_np.get_transform().is_identity()
+    x0, y0, step = t._geomip_origin
+    near = _geomip_triangles_after_focus(t, 0.0, 0.0, x0, y0, step)
+    far = _geomip_triangles_after_focus(t, x0, y0, x0, y0, step)
+    assert near > 2 * far
+    t.node.remove_node()
+
+
+def _geomip_triangles_after_focus(t, x, y, x0, y0, step) -> int:
+    t._geomip.set_focal_point((x - x0) / step, (y - y0) / step)
+    t._geomip.update()
+    return _geomip_triangles(t._mesh_np)
+
+
+def test_spawn_at_runway_threshold_sits_on_runway_plane(base, tilted_dem, frame):
+    cfg = _config(str(tilted_dem[0]))
+    cfg["location"].update(runway_heading_deg=0.0, runway_length_m=2000.0, runway_width_m=200.0)
+    t = Terrain(base, cfg, frame)
+    for y in (-1000.0, -1040.0, -1100.0):
+        assert t.height_at(0.0, y) == pytest.approx(t.elevation_at_origin, abs=1e-3)
+    t.node.remove_node()

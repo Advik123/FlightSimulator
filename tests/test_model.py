@@ -184,7 +184,12 @@ for _ in range(60):
 s = app.state
 assert s.z_m > 0 and abs(s.x_m) < 1e5, s
 from panda3d.core import ConfigVariableString
-assert ConfigVariableString('window-title').get_value() == '{title}', ConfigVariableString('window-title').get_value()
+assert ConfigVariableString('window-title').get_value() == 'F-22 Raptor Flight Simulator', ConfigVariableString('window-title').get_value()
+assert app.gear_visual is not None and not app.gear_visual._units[0].is_hidden()
+if {on_runway}:
+    for unit in app.gear_visual._units:
+        p = unit.get_pos(app.render)
+        assert abs(p.z - app.terrain.height_at(p.x, p.y)) < 0.05, (p, app.terrain.height_at(p.x, p.y))
 cg = getattr(app.flight, 'cg_height_m', 0.0)
 assert abs(app.aircraft.get_z() - (s.z_m - cg)) < 1e-3
 if not {on_runway}:
@@ -197,48 +202,78 @@ print('SMOKE_OK', round(s.z_m))
 @pytest.mark.parametrize("on_runway", [False, True])
 def test_app_smoke_offscreen(on_runway):
     out = subprocess.run(
-        [sys.executable, "-c", SMOKE.format(on_runway=on_runway, title="F-16 Flight Simulator")],
+        [sys.executable, "-c", SMOKE.format(on_runway=on_runway)],
         cwd=ROOT, capture_output=True, text=True, timeout=180,
     )
     assert "SMOKE_OK" in out.stdout, out.stdout[-800:] + out.stderr[-1500:]
 
 
-def test_window_title_follows_configured_model():
-    from f22sim.app import configured_model, window_title_for
-
-    assert window_title_for(configured_model({"flight": {"jsbsim_model": "f16"}})) == "F-16 Flight Simulator"
-    assert window_title_for(configured_model({"flight": {"jsbsim_model": "f22"}})) == "F-22 Raptor Flight Simulator"
-    assert configured_model({}) == "f16"
 
 
-def test_f22_gear_is_hidden_when_fully_up(panda_base):
+def test_window_title_is_f22_regardless_of_fdm():
+    from f22sim.app import WINDOW_TITLE
+
+    assert WINDOW_TITLE == "F-22 Raptor Flight Simulator"
+
+
+def test_glb_gear_legs_stay_hidden_and_doors_animate(panda_base):
     from f22sim.animation import SurfaceAnimator
     from f22sim.types import AircraftState
 
-    model = model_mod.load_aircraft(panda_base, ROOT / "F-22 Model" / "F22_Raptor_v3.glb")
+    glb = ROOT / "F-22 Model" / "F22_Raptor_v3.glb"
+    model = model_mod.load_aircraft(panda_base, glb)
+    anim = SurfaceAnimator(model, str(glb), show_gear_legs=False)
     gear = model.find("**/Gear_L")
-    anim = SurfaceAnimator(model, str(ROOT / "F-22 Model" / "F22_Raptor_v3.glb"))
+    door = model.find("**/GearDoor_L")
+    assert gear.is_hidden()
     anim.apply(AircraftState(gear_pos=1.0), 0.0)
-    assert not gear.is_hidden()
+    assert gear.is_hidden()
+    door_down = door.get_quat()
     anim.reset()
     anim.apply(AircraftState(gear_pos=0.0), 0.0)
     assert gear.is_hidden()
+    assert door.get_quat() != door_down
     model.remove_node()
 
 
-def test_f16_proxy_wheels_on_ground_and_gear_hides_when_up(panda_base):
-    from f22sim.f16_model import F16Proxy
-    from f22sim.types import AircraftState
+def test_contact_gear_wheels_sit_on_fdm_contacts(panda_base):
+    from f22sim.model import FDM_CG_FALLBACK_M, FDM_GEAR_FALLBACK_M, attach_contact_gear
 
-    proxy = F16Proxy(panda_base)
-    lo, hi = proxy.root.get_tight_bounds(proxy.root)
+    host = NodePath("gear_host")
+    host.reparent_to(panda_base.render)
+    gear = attach_contact_gear(host, FDM_GEAR_FALLBACK_M, FDM_CG_FALLBACK_M)
+    units = host.find_all_matches("**/gear_unit")
+    assert len(units) == len(FDM_GEAR_FALLBACK_M)
+    placed = sorted((round(u.get_x(host), 3), round(u.get_y(host), 3), round(u.get_z(host), 6)) for u in units)
+    expected = sorted((round(x, 3), round(y, 3), 0.0) for x, y, _ in FDM_GEAR_FALLBACK_M)
+    assert placed == expected
+    gear.update(1.0)
+    lo, _ = gear.root.get_tight_bounds(host)
     assert lo.z == pytest.approx(0.0, abs=0.01)
-    assert hi.y - lo.y == pytest.approx(14.8, abs=0.5)
-    _, canopy_hi = proxy.canopy.get_tight_bounds(proxy.root)
-    assert canopy_hi.z > 2.0
-    assert not proxy.canopy.is_empty()
-    proxy.apply(AircraftState(gear_pos=0.0), 0.0)
-    assert all(u.is_hidden() for u in proxy.root.find_all_matches("**/gear_unit"))
-    proxy.apply(AircraftState(gear_pos=1.0), 0.0)
-    assert all(not u.is_hidden() for u in proxy.root.find_all_matches("**/gear_unit"))
-    proxy.root.remove_node()
+    gear.update(0.0)
+    assert all(u.is_hidden() for u in units)
+    host.remove_node()
+
+
+def test_strut_tops_stay_inside_airframe():
+    from f22sim.model import gear_units_from_contacts
+
+    for cg in (0.5, 1.7, 3.0):
+        units = gear_units_from_contacts(((0.0, 2.7, -cg), (-1.2, -0.9, -cg)), cg)
+        for _, _, top in units:
+            assert 0.4 <= top <= max(0.4, cg)
+
+
+def test_ground_offset_lowers_model_onto_contact_plane(panda_base, monkeypatch):
+    glb = ROOT / "F-22 Model" / "F22_Raptor_v3.glb"
+    monkeypatch.setattr(model_mod, "_gear_bottom_z", lambda model: 0.3)
+    model = model_mod.load_aircraft(panda_base, glb)
+    report = model.get_python_tag("report")
+    assert report.ground_offset_m == pytest.approx(-0.3)
+    assert model.find("**/F22_Correction").get_z() == pytest.approx(-0.3)
+    model.remove_node()
+
+
+def test_glb_wheels_already_on_contact_plane(aircraft):
+    assert model_mod._gear_bottom_z(aircraft) == pytest.approx(0.0, abs=0.01)
+    assert aircraft.get_python_tag("report").ground_offset_m == pytest.approx(0.0, abs=1e-3)

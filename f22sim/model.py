@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
+from typing import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -39,6 +40,7 @@ class ModelReport:
     rotation_applied: bool
     nose_axis_before: tuple[float, float, float]
     glb_path: str
+    ground_offset_m: float = 0.0
 
 
 def resolve_glb_path(glb_path: str | Path | None = None) -> Path:
@@ -229,10 +231,57 @@ def attach_procedural_gear(aircraft_root: NodePath,
     return ProceduralGear(aircraft_root, units)
 
 
+GEAR_NODE_NAMES = ("Gear_Nose", "Gear_L", "Gear_R")
+# Gear contacts (right, forward, up) relative to the CG in metres, from the JSBSim F-16
+# gear table. Used only when the flight model does not report its own contacts.
+FDM_GEAR_FALLBACK_M = ((0.0, 2.71, -1.70), (-1.22, -0.87, -1.70), (1.22, -0.87, -1.70))
+FDM_CG_FALLBACK_M = 1.70
+STRUT_TOP_MIN_M = 0.4
+STRUT_TOP_BELOW_CG_M = 0.55
+
+
+def gear_units_from_contacts(contacts: "Sequence[tuple[float, float, float]]",
+                             cg_height_m: float) -> "tuple[tuple[float, float, float], ...]":
+    """(right, forward, strut top) per contact, from FDM contacts given relative to the CG.
+
+    The contacts sit on the ground plane (z = 0 in aircraft space) and the strut tops
+    end inside the airframe, ``STRUT_TOP_BELOW_CG_M`` under the CG and at least
+    ``STRUT_TOP_MIN_M`` above the ground.
+    """
+    top = max(STRUT_TOP_MIN_M, float(cg_height_m) - STRUT_TOP_BELOW_CG_M)
+    return tuple((float(x), float(y), top) for x, y, _ in contacts)
+
+
+def attach_contact_gear(aircraft_root: NodePath,
+                        contacts: "Sequence[tuple[float, float, float]] | None" = None,
+                        cg_height_m: float | None = None) -> "ProceduralGear":
+    """Procedural gear at the flight model's contact points on the aircraft root.
+
+    Falls back to the JSBSim F-16 contact table when no contacts are supplied.
+    """
+    if not contacts:
+        contacts = FDM_GEAR_FALLBACK_M
+    cg = FDM_CG_FALLBACK_M if cg_height_m is None else float(cg_height_m)
+    return ProceduralGear(aircraft_root, gear_units_from_contacts(contacts, cg))
+
+
+def _gear_bottom_z(model: NodePath) -> float | None:
+    """Lowest point of the GLB gear wheels in ``model`` space, or None if there is no gear."""
+    lows = []
+    for name in GEAR_NODE_NAMES:
+        node = model.find(f"**/{name}")
+        if not node.is_empty():
+            lo, _ = node.get_tight_bounds(model)
+            lows.append(lo.z)
+    return min(lows) if lows else None
+
+
 def load_aircraft(base, glb_path: str | Path | None = None) -> NodePath:
     """Load the aircraft glTF and return its root NodePath (under ``base.render``).
 
     The root carries a :class:`ModelReport` in ``root.get_python_tag('report')``.
+    The model is raised or lowered so its lowest gear wheel touches the root's z = 0
+    ground-contact plane; the applied shift is reported as ``ground_offset_m``.
     """
     path = resolve_glb_path(glb_path)
     model = base.loader.load_model(Filename.from_os_specific(str(path)))
@@ -258,9 +307,16 @@ def load_aircraft(base, glb_path: str | Path | None = None) -> NodePath:
         log.warning("Model length %.2f m rescaled by %.4f to %.2f m", length, scale, EXPECTED_LENGTH_M)
         length = EXPECTED_LENGTH_M
 
+    ground_offset = 0.0
+    wheel_bottom = _gear_bottom_z(root)
+    if wheel_bottom is not None and abs(wheel_bottom) > 1e-4:
+        ground_offset = -wheel_bottom
+        correction.set_z(correction.get_z() + ground_offset)
+        log.info("Model lowered %.3f m so its gear wheels sit on the contact plane", -ground_offset)
+
     root.set_python_tag(
         "report",
-        ModelReport(length, scale, rotated, nose_before, str(path)),
+        ModelReport(length, scale, rotated, nose_before, str(path), ground_offset),
     )
     root.reparent_to(base.render)
     log.info("Loaded %s: length %.2f m", path.name, length)

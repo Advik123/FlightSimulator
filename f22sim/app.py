@@ -22,13 +22,12 @@ from f22sim import fallbacks
 from f22sim.attitude import jsbsim_to_pose_quat
 from f22sim.camera import CameraRig
 from f22sim.config import load_config
-from f22sim.f16_model import build_f16_proxy
-from f22sim.model import load_aircraft
+from f22sim.model import attach_contact_gear, load_aircraft
 
 log = logging.getLogger("f22sim.app")
 
 FIXED_DT = 1.0 / 60.0
-WINDOW_TITLES = {"f16": "F-16 Flight Simulator", "f22": "F-22 Raptor Flight Simulator"}
+WINDOW_TITLE = "F-22 Raptor Flight Simulator"
 MAX_FRAME_DT = 0.1
 MAX_STEPS_PER_FRAME = 8
 def _optional_import(module: str, attr: str, what: str) -> Any:
@@ -38,16 +37,6 @@ def _optional_import(module: str, attr: str, what: str) -> Any:
     except ImportError as exc:
         log.warning("%s unavailable (%s: %s); using fallback", what, type(exc).__name__, exc)
         return None
-
-
-def configured_model(config: dict) -> str:
-    """The ``[flight] jsbsim_model`` name, lower-cased (default ``f16``)."""
-    return str((config.get("flight") or {}).get("jsbsim_model", "f16")).lower()
-
-
-def window_title_for(model: str) -> str:
-    """Window title for a configured JSBSim model."""
-    return WINDOW_TITLES.get(model, "Flight Simulator")
 
 
 def _build(what: str, factory: Callable[[], Any] | None, fallback: Callable[[], Any] | None) -> Any:
@@ -68,7 +57,7 @@ class SimApp(ShowBase):
         gfx = self.sim_config["graphics"]
         loadPrcFileData("", f"win-size {int(gfx['width'])} {int(gfx['height'])}")
         loadPrcFileData("", f"fullscreen {'true' if gfx['fullscreen'] else 'false'}")
-        loadPrcFileData("", f"window-title {window_title_for(configured_model(self.sim_config))}")
+        loadPrcFileData("", f"window-title {WINDOW_TITLE}")
         loadPrcFileData("", "audio-library-name null")
         loadPrcFileData("", "sync-video true")
         if offscreen:
@@ -154,7 +143,7 @@ class SimApp(ShowBase):
             lambda: fallbacks.KinematicFlight(cfg, self.frame, self.terrain.height_at),
         )
 
-        self.aircraft, self.animator = self._build_airframe(cfg)
+        self.aircraft, self.animator, self.gear_visual = self._build_airframe(cfg)
         exposure = fnum(cfg.get("graphics", {}) or {}, "aircraft_exposure", 2.6, 0.5, 8.0)
         self.aircraft.set_color_scale(exposure, exposure, exposure, 1.0)
         self._build_contact_shadow()
@@ -169,21 +158,28 @@ class SimApp(ShowBase):
         hud_cls = _optional_import("f22sim.hud", "Hud", "HUD")
         self.hud = _build("Hud", (lambda: hud_cls(self)) if hud_cls else None, None)
 
-    def _build_airframe(self, cfg: dict) -> tuple[Any, Any]:
-        """Aircraft root plus the object that animates its gear and surfaces.
+    def _build_airframe(self, cfg: dict) -> tuple[Any, Any, Any]:
+        """F-22 glTF airframe, its surface animator, and gear at the flight model's contacts.
 
-        The F-16 model uses the procedural airframe, placed at the FDM gear contacts.
-        The legacy F-22 uses its glTF model and surface animator.
+        The GLB gear legs stay hidden: the wheels are drawn at the FDM contact points,
+        which sit on a different layout from the F-22 gear. Gear doors still animate.
         """
-        if configured_model(cfg) == "f16":
-            contacts_fn = getattr(self.flight, "gear_contacts_m", None)
-            proxy = build_f16_proxy(self, contacts_fn() if contacts_fn else None)
-            return proxy.root, proxy
         root = load_aircraft(self, cfg["model"]["glb_path"])
         anim_cls = _optional_import("f22sim.animation", "SurfaceAnimator", "Surface animation")
         glb = root.get_python_tag("report").glb_path
-        animator = _build("SurfaceAnimator", (lambda: anim_cls(root, glb)) if anim_cls else None, None)
-        return root, animator
+        animator = _build(
+            "SurfaceAnimator",
+            (lambda: anim_cls(root, glb, show_gear_legs=False)) if anim_cls else None,
+            None,
+        )
+        contacts = self._flight_gear_contacts()
+        cg = float(getattr(self.flight, "cg_height_m", 0.0) or 0.0)
+        gear = attach_contact_gear(root, contacts, cg or None)
+        return root, animator, gear
+
+    def _flight_gear_contacts(self) -> list[tuple[float, float, float]]:
+        contacts_fn = getattr(self.flight, "gear_contacts_m", None)
+        return list(contacts_fn() or []) if contacts_fn else []
 
     def implementations(self) -> dict[str, str]:
         """Loaded subsystem classes, to tell real modules from fallbacks."""
@@ -273,6 +269,8 @@ class SimApp(ShowBase):
         self._pose_aircraft()
         if self.animator is not None:
             self.animator.apply(self.state, 0.0 if self.paused else dt)
+        if self.gear_visual is not None:
+            self.gear_visual.update(float(self.state.gear_pos))
         self.camera_rig.update(dt, self.state)
         self._update_contact_shadow()
         self.terrain.update(Point3(self.camera.get_pos(self.render)))

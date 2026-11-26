@@ -167,9 +167,10 @@ class SurfaceAnimator:
         glb_path: path of the same .glb, used to read node extras.
     """
 
-    def __init__(self, aircraft_root: NodePath, glb_path: str) -> None:
+    def __init__(self, aircraft_root: NodePath, glb_path: str, show_gear_legs: bool = True) -> None:
         self.root = aircraft_root
         self.nodes = parse_glb_nodes(glb_path)
+        self.show_gear_legs = show_gear_legs
         self.parts: Dict[str, _Part] = {}
         self.missing: List[str] = []
         self._gear_extension = 1.0  # 1 = down & locked, 0 = up & doors closed
@@ -177,6 +178,7 @@ class SurfaceAnimator:
         for gn in self.nodes:
             if gn.name in _KINDS:
                 self._register(gn)
+        self._update_gear_visibility()
 
     def _find(self, gn: GltfNode) -> Optional[NodePath]:
         """Resolve a glTF node in the Panda tree using its parent chain."""
@@ -299,7 +301,7 @@ class SurfaceAnimator:
         self._update_gear_visibility()
 
     def _update_gear_visibility(self) -> None:
-        visible = self._gear_extension > GEAR_VISIBLE_ABOVE
+        visible = self.show_gear_legs and self._gear_extension > GEAR_VISIBLE_ABOVE
         for name in GEAR_PARTS:
             part = self.parts.get(name)
             if part is None:

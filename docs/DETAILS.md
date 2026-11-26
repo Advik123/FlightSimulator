@@ -1,8 +1,7 @@
-# Flight Simulator (F-16 default, F-22 legacy)
+# F-22 Raptor Flight Simulator
 
 Python flight simulator: Panda3D rendering, JSBSim flight dynamics, real DEM terrain,
-and an aircraft visual that follows `[flight] jsbsim_model`: a procedural F-16 stand-in by
-default, or the animated F-22 glTF model (`F-22 Model/F22_Raptor_v3.glb`) for `"f22"`.
+and an animated F-22 glTF model (`F-22 Model/F22_Raptor_v3.glb`).
 
 ## Controls
 
@@ -128,9 +127,9 @@ need them:
 - Terrain is a single 3DEP DEM tile; outside it the terrain is clamped/procedural.
 - Flight dynamics and fly-by-wire control laws default to JSBSim's official built-in
   **F-16A** (`aircraft/f16` from the `jsbsim` package, including its G-load/alpha/roll-rate/yaw
-  FCS and F100-PW-229 turbine). The F-16 visual is the procedural stand-in in
-  `f22sim/f16_model.py`; its gear contacts come from the JSBSim F-16 gear table, so the wheels
-  sit on the same contact points the FDM uses. The legacy bundled community F-22 model
-  (`f22sim/jsbsim_data/aircraft/f22/f22.xml`) and its glTF visual are retained and can be
-  selected via `[flight] jsbsim_model = "f22"` in `config.toml`.
+  FCS and F100-PW-229 turbine), while keeping the F-22 visuals, mesh, and HUD. The F-22 gear
+  legs are not used: the wheels are drawn at the FDM's F-16 gear contact points (so they sit
+  where the flight model puts them), and the glTF gear doors still animate. The legacy
+  bundled community F-22 model (`f22sim/jsbsim_data/aircraft/f22/f22.xml`) is retained and
+  can be selected via `[flight] jsbsim_model = "f22"` in `config.toml`.
 - `requirements.txt` also lists `pytest` (dev) and `rasterio` (DEM loading).

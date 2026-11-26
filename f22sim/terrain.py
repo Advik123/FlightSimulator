@@ -26,10 +26,12 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MAX_DEM_CELLS = 4096  # per side, keeps the in-memory DEM below ~64 MB
 MAX_MESH_RES = 2048  # heightfield texture side (power of two)
 MIN_MESH_RES = 64
-# The runway pavement sits on the carved strip. Anything larger than a few
+# The runway pavement sits on the flattened strip. Anything larger than a few
 # centimetres would bury the tyres and lower fuselage of an aircraft at rest.
 RUNWAY_LIFT_M = 0.03
 RUNWAY_DEPTH_OFFSET = 4
+# Flat apron past each pavement end so a jet spawned at the threshold sits on the runway plane.
+RUNWAY_PAD_M = 200.0
 
 
 # --------------------------------------------------------------------------- #
@@ -96,10 +98,16 @@ class Heightfield:
         return (h0 * (1.0 - ty) + h1 * ty).astype(np.float32)
 
     def with_runway(self, heading_deg: float, length_m: float, width_m: float,
-                    margin_m: float = 300.0, carve_m: float = 0.35) -> "Heightfield":
-        """Copy with a level runway strip at the origin, blended smoothly into the terrain."""
+                    margin_m: float = 300.0, carve_m: float = 0.0,
+                    pad_m: float = RUNWAY_PAD_M) -> "Heightfield":
+        """Copy with a level runway strip at the origin, blended smoothly into the terrain.
+
+        The flat region is the pavement plus ``pad_m`` past each end, at the runway
+        elevation (minus ``carve_m``), so the terrain under a spawn at the threshold matches
+        the runway card.
+        """
         elev = self.height_at(0.0, 0.0)
-        half_l, half_w = 0.5 * length_m, 0.5 * width_m
+        half_l, half_w = 0.5 * length_m + max(pad_m, 0.0), 0.5 * width_m
         reach = math.hypot(half_l, half_w) + margin_m
         i0 = max(0, int(math.floor((-reach - self.x0) / self.sx)))
         i1 = min(self.nx, int(math.ceil((reach - self.x0) / self.sx)) + 1)
@@ -488,10 +496,13 @@ class Terrain:
         gm.set_far(self.view_distance_m / step)
         gm.set_bruteforce(False)
         gm.generate()
+        # Scale lives on a parent: a scaled GeoMip root makes its LOD selection see every
+        # block as far away, so the whole terrain stays at the coarsest level.
+        frame_np = self.node.attach_new_node("terrain-geomip-frame")
+        frame_np.set_pos(x_start, y_start, h_min)
+        frame_np.set_scale(step, step, h_range)
         root = gm.get_root()
-        root.reparent_to(self.node)
-        root.set_pos(x_start, y_start, h_min)
-        root.set_scale(step, step, h_range)
+        root.reparent_to(frame_np)
         self._apply_surface(base, root, heights, x_start, y_start, step, "terrain_geomip.vert.glsl")
         self._geomip = gm
         self._geomip_origin = (x_start, y_start, step)
