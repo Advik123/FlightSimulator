@@ -1,7 +1,11 @@
 # F-22 Raptor Flight Simulator
 
-Python flight simulator: Panda3D rendering, JSBSim flight dynamics, real DEM terrain,
-and an animated F-22 glTF model (`F-22 Model/F22_Raptor_v3.glb`).
+Python flight simulator: Panda3D rendering, JSBSim flight dynamics, a flat placeholder
+terrain, and an animated F-22 glTF model (`F-22 Model/F22_Raptor_v3.glb`).
+
+The terrain is a flat placeholder at the Edwards AFB runway elevation. It is a stopgap
+while the flight model is tuned on level ground; a real terrain will be reworked later
+behind the same interface (see [Terrain](#terrain-flat-placeholder)).
 
 ## Controls
 
@@ -33,25 +37,35 @@ All keys are optional; missing ones use defaults.
 
 | Section | Keys |
 |---|---|
-| `[location]` | `name`, `origin_lat`, `origin_lon`, `dem_path`, `runway`, `runway_heading_deg`, `runway_length_m`, `runway_width_m` |
+| `[location]` | `name`, `origin_lat`, `origin_lon`, `runway`, `runway_heading_deg`, `runway_length_m`, `runway_width_m` |
 | `[start]` | `lat`, `lon` (default: origin), `alt_msl_m`, `heading_deg`, `speed_kts`, `on_runway` |
-| `[graphics]` | `width`, `height`, `fullscreen`, `terrain_size_m`, `view_distance_m` |
+| `[terrain]` | `flat_elevation_m` (default `702.0`, Edwards runway 04R) |
+| `[graphics]` | `width`, `height`, `fullscreen` (plus the optional visual keys below) |
 | `[flight]` | `jsbsim_model` (`"f16"` default, or `"f22"` legacy), `rate_hz` |
 | `[input]` | `joystick`, `mouse_flight` |
 | `[model]` | `glb_path` |
 
-With `on_runway = false` (default) you start airborne at `alt_msl_m` (1500 m) doing
-`speed_kts` (250). With `on_runway = true` you start parked on the ground at the start point.
+With `on_runway = false` you start airborne at `alt_msl_m` (1500 m) doing `speed_kts` (250).
+With `on_runway = true` you start on the runway threshold, resting on the gear at
+`[terrain] flat_elevation_m` plus the gear height, with zero rates. `R` returns to the same start.
 
-## Changing location
+## Terrain (flat placeholder)
 
-Default field: **Edwards AFB, CA (KEDW)** — main runway **04R/22L** (concrete), with
-`data/edwards_dem.tif` (~80×80 km USGS 3DEP at ~30 m/pixel). Nellis sample tile kept as
-`data/nellis_dem.tif`.
+The ground is one level plane, about 80 km square, at `[terrain] flat_elevation_m`
+metres MSL. There is no elevation data: the Edwards DEM, its imagery, the terrain
+shaders, and the fetch scripts were removed. The only terrain-specific logic lives in
+`f22sim/terrain.py`.
 
-1. Fetch a DEM: `.venv\Scripts\python data\fetch_dem.py --lat <LAT> --lon <LON> --size-km 80 --res-m 30 --out data/edwards_dem.tif` (USGS `exportImage` often returns HTTP 500 above ~80 km at 30 m; reduce `size-km` or raise `res-m` if needed).
-2. Set `[location]` `origin_lat` / `origin_lon` at the runway centre, `dem_path`, and runway keys (`runway`, `runway_heading_deg`, `runway_length_m`, `runway_width_m`) so the blended strip matches the real pavement on the DEM.
-3. Set `[start]` `lat`/`lon`/`heading_deg` for the threshold (defaults to origin). Use `on_runway = true` for a ground start; airborne values can stay commented in `config.toml`.
+- `create_terrain(base, config)` returns the active terrain. The rest of the app only
+  uses the `Terrain` protocol: `height_at(x, y)`, `update(camera_pos)`,
+  `elevation_at_origin`, `view_distance_m` and `node`.
+- `FlatTerrain.height_at` returns the same value everywhere. JSBSim reads it each step
+  as `position/terrain-elevation-asl-ft`, so ground contact and the gear work as normal.
+- The ground is a grid of 1 km cells with a procedurally generated, tiled desert texture
+  (mipmapped, 16x anisotropic). The grid is only there so fixed-function fog varies
+  smoothly across the plane. The runway card is drawn a few centimetres above the plane.
+- A real terrain should be a new class that implements the same protocol. Nothing outside
+  `terrain.py` should need to change.
 
 ## Tests
 
@@ -59,7 +73,10 @@ Default field: **Edwards AFB, CA (KEDW)** — main runway **04R/22L** (concrete)
 .venv\Scripts\python -m pytest
 ```
 
-Tests run headless (no window required).
+Tests run headless (no window required). They cover the flat terrain (constant height,
+config, ground and runway geometry, texture settings), the material helpers, the flight
+model (gear-resting spawn, airborne run with no crash), and the app (runway spawn, reset,
+airborne start) in an offscreen subprocess.
 
 ## Coordinates
 
@@ -73,31 +90,15 @@ adds a correction node if the glb differs.
   (real modules vs `f22sim/fallbacks.py`).
 - `main.py --smoke`: offscreen scripted checks (runway sit/takeoff/climb/gear retract,
   airborne trim hold, camera cycle, HUD update) and writes `screenshots_integration_*.png`.
+  This uses Windows-only memory calls for its benchmark numbers.
 - `main.py --frames N`: windowed run of N frames, prints average FPS, 1%-low and RAM.
 
 ## Visuals
 
-Terrain, sky, and haze are drawn to match the DEM you are flying over.
+The sky, haze, and aircraft lighting use the same config keys as before. The ground is
+the flat plane described above, with a procedural desert texture and no aerial imagery.
 
-After you change location or `[location] dem_path`, download aerial imagery for that
-DEM (same geographic bounding box, no API key). The script tries USGS National Map
-NAIP, then USGS Imagery Only. Some military fields (including Edwards) are painted
-over with a solid disk in those services, so it then uses the public Esri World
-Imagery export, still with no API key:
-
-```powershell
-.venv\Scripts\python tools\fetch_imagery.py
-```
-
-The script writes `<dem_stem>_imagery.jpg` next to the GeoTIFF (for example
-`data/edwards_dem_imagery.jpg`). Restart the sim and the photo is draped on the
-mesh, with a repeating detail grain so it does not look flat up close. If that
-file is missing, the terrain uses a procedural desert splat (playa, sand, scrub,
-and rock blended by elevation and slope) plus the same detail grain. The runway
-quad is drawn on top of either surface.
-
-Optional `[graphics]` keys — every one has a default, so `config.toml` does not
-need them:
+Optional `[graphics]` keys. Every one has a default, so `config.toml` does not need them:
 
 | Key | Default | Role |
 |---|---|---|
@@ -109,25 +110,19 @@ need them:
 | `aircraft_exposure` | `2.6` | Brightness scale on the aircraft only (stealth paint is very dark) |
 | `horizon_color` | `[0.83, 0.71, 0.56]` | Sky color at the horizon |
 | `zenith_color` | `[0.26, 0.48, 0.84]` | Sky color at the zenith |
-| `fog_color` | `[0.83, 0.71, 0.56]` | Haze the terrain and the jet fade toward |
-| `fog_start_ratio` | `0.12` | Haze start, as a fraction of `view_distance_m` |
-| `fog_end_ratio` | `0.96` | Haze fully opaque, as a fraction of `view_distance_m` |
-| `terrain_sun_color` | `[1.08, 0.98, 0.84]` | Sun tint used by the procedural terrain shader |
-| `terrain_ambient` | `[0.50, 0.46, 0.40]` | Ambient used by the procedural terrain shader |
-| `detail_strength` | `0.18` | Strength of the close-up detail grain (0..1) |
-| `imagery` | `true` | Set `false` to force the procedural splat even when a sidecar image exists |
+| `fog_color` | `[0.83, 0.71, 0.56]` | Haze the ground and the jet fade toward |
+| `fog_start_ratio` | `0.12` | Haze start, as a fraction of the 50 km view distance |
+| `fog_end_ratio` | `0.8` | Haze fully opaque, as a fraction of the 50 km view distance (40 km, where the plane ends in `config.toml`) |
 | `contact_shadow` | `true` | Soft ground shadow under the jet while it is on the runway |
-
-`view_distance_m` still sets how far the haze reaches and how large the sky dome is.
 
 ## Known caveats
 
-- Subsystems that fail to import are replaced by minimal fallbacks (flat ground, kinematic
-  flight, keyboard-only input, no HUD/animation); check the startup log line.
-- Terrain is a single 3DEP DEM tile; outside it the terrain is clamped/procedural.
+- Terrain is a flat placeholder. It has no hills, no real elevation, and no imagery.
+- Subsystems that fail to import are replaced by minimal fallbacks (kinematic flight,
+  keyboard-only input, no HUD/animation); check the startup log line.
 - Flight dynamics and fly-by-wire control laws default to JSBSim's official built-in
   **F-16A** (`aircraft/f16` from the `jsbsim` package, including its G-load/alpha/roll-rate/yaw
   FCS and F100-PW-229 turbine), while keeping the F-22 visuals, mesh, and HUD. The legacy
   bundled community F-22 model (`f22sim/jsbsim_data/aircraft/f22/f22.xml`) is retained and
   can be selected via `[flight] jsbsim_model = "f22"` in `config.toml`.
-- `requirements.txt` also lists `pytest` (dev) and `rasterio` (DEM loading).
+- `requirements.txt` also lists `pytest` (dev).
