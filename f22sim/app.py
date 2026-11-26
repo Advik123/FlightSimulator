@@ -1,8 +1,9 @@
 """SimApp: the Panda3D application wiring every subsystem together.
 
-Optional subsystems (terrain, flight, input, HUD, animation) are imported
-defensively; if one is unavailable a clear log line is emitted and a minimal
-fallback from ``fallbacks.py`` (or nothing, for HUD/animation) is used.
+Optional subsystems (flight, input, HUD, animation) are imported defensively;
+if one is unavailable a clear log line is emitted and a minimal fallback from
+``fallbacks.py`` (or nothing, for HUD/animation) is used. Terrain is always
+built through ``create_terrain`` and is not optional.
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from f22sim.attitude import jsbsim_to_pose_quat
 from f22sim.camera import CameraRig
 from f22sim.config import load_config
 from f22sim.model import load_aircraft
+from f22sim.terrain import create_terrain
 
 log = logging.getLogger("f22sim.app")
 
@@ -67,6 +69,7 @@ class SimApp(ShowBase):
         self.paused = False
         self.crashed = False
         self._accumulator = 0.0
+        self.terrain = create_terrain(self, self.sim_config)
         self._build_environment()
         self._build_subsystems()
         self.camera_rig = CameraRig(self, self.aircraft, hide_canopy_in_cockpit=True)
@@ -79,7 +82,7 @@ class SimApp(ShowBase):
     def _build_environment(self) -> None:
         """Desert sun, fill, haze, and a gradient sky. Colors come from ``[graphics]`` with defaults."""
         gfx = self.sim_config.get("graphics", {}) or {}
-        view = float(gfx.get("view_distance_m", 30000.0))
+        view = self.terrain.view_distance_m
         heading = fnum(gfx, "sun_heading_deg", 40.0, -360.0, 360.0)
         pitch = fnum(gfx, "sun_pitch_deg", -32.0, -89.0, 89.0)
         self.sun_direction = toward_sun(heading, pitch)
@@ -127,13 +130,6 @@ class SimApp(ShowBase):
             "LocalFrame", (lambda: frame_cls(loc["origin_lat"], loc["origin_lon"])) if frame_cls else None, None
         )
 
-        terrain_cls = _optional_import("f22sim.terrain", "Terrain", "Terrain")
-        self.terrain = _build(
-            "Terrain",
-            (lambda: terrain_cls(self, cfg, self.frame)) if terrain_cls and self.frame else None,
-            lambda: fallbacks.FlatTerrain(self, cfg, self.frame),
-        )
-
         flight_cls = _optional_import("f22sim.flight", "FlightModel", "Flight model")
         self.flight = _build(
             "FlightModel",
@@ -168,7 +164,7 @@ class SimApp(ShowBase):
             return "none" if obj is None else f"{type(obj).__module__}.{type(obj).__name__}"
 
         return {
-            "terrain": name(self.terrain) + f"[{getattr(self.terrain, 'backend', '?')}]",
+            "terrain": name(self.terrain),
             "flight": name(self.flight) + f"[{getattr(self.flight, 'model_name_used', '?')}]",
             "input": name(self.input), "hud": name(self.hud), "animation": name(self.animator),
         }
@@ -192,8 +188,10 @@ class SimApp(ShowBase):
         )
         self.crashed = bool(getattr(self.state, "crashed", False))
         self._accumulator = 0.0
+        self.aircraft.show()
         self._sync_input_throttle(p["on_ground"])
         self.camera_rig.set_mode(self.camera_rig.mode)
+        self._pose_aircraft()
 
     def _sync_input_throttle(self, on_ground: bool) -> None:
         """Start the throttle at the flight model's trim value so neutral controls hold level flight."""
