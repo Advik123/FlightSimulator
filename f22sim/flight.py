@@ -6,11 +6,11 @@ sub-steps, feeds terrain elevation back into JSBSim, and returns an
 :class:`AircraftState` expressed in the simulator's conventions.
 
 Model selection (``model_name_used``):
-  1. the configured model (default ``f22``) from the bundled ``jsbsim_data``
-     directory (a patched copy of the F-22A shipped with the pip ``jsbsim``
-     wheel -- see ``jsbsim_data/README.txt`` for why it is patched),
-  2. the same name from JSBSim's default data directory,
-  3. ``f16`` from JSBSim's default data directory.
+  1. the configured model (default ``f16``, JSBSim's official built-in F-16A
+     including its fly-by-wire FCS) from the bundled ``jsbsim_data`` directory
+     (used when ``jsbsim_model = "f22"`` is selected -- see
+     ``jsbsim_data/README.txt``) or JSBSim's default data directory,
+  2. ``f16`` from JSBSim's default data directory as fallback.
 """
 from __future__ import annotations
 
@@ -36,19 +36,71 @@ CRASH_NOSE_DOWN_DEG = 14.0
 CRASH_MAX_ROLL_DEG = 35.0
 CRASH_MAX_AOA_DEG = 40.0
 BUNDLED_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jsbsim_data")
+DEFAULT_MODEL = "f16"
 FALLBACK_MODELS = ("f16",)
 
 DEFAULT_RATE_HZ = 120.0
 MAX_FRAME_DT_S = 0.1          # longest wall dt we try to simulate in one call
-MIL_THROTTLE = 0.98           # JSBSim F119 augments only above ~0.99 throttle
-AFTERBURNER_THROTTLE = 1.0
 MAX_SURFACE_DEFLECTION_TEF_DEG = 30.0
+F16_MAX_AILERON_RAD = 0.375
 GROUND_SETTLE_S = 0.5
 TRIM_ITERATIONS = 6
 TRIM_RUN_S = 3.0
 
 DIRT_ROLLING_FRICTION_MULT = 3.5
 DIRT_EXTRA_BRAKE = 0.12
+
+
+@dataclasses.dataclass(frozen=True)
+class _ModelProfile:
+    """Per-aircraft JSBSim FCS and propulsion property mapping."""
+
+    throttle_props: tuple[str, ...]
+    mil_throttle_cmd: float          # fcs/throttle-cmd-norm for 100% MIL (non-AB)
+    afterburner_throttle_cmd: float  # fcs/throttle-cmd-norm for full AB
+    use_native_trim: bool            # True when JSBSim do_trim() converges with FCS active
+    elevator_pos_sign: float         # multiplier on fcs/elevator-pos-norm so +1 = TE up
+    aileron_rad_max: Optional[float] # if set, normalize left/right-aileron-pos-rad by this
+    tef_prop: str                    # trailing-edge flap / flaperon deflection property
+    tef_scale: float                 # divisor (with sign) so +1 = TE up
+    lef_prop: str                    # leading-edge flap position (0..1, 1 = down)
+    speedbrake_binary: bool          # True when FCS switch tests speedbrake-cmd-norm eq 1
+
+
+_F16_PROFILE = _ModelProfile(
+    # F100-PW-229 uses augmethod=2 and fcs/throttle1 has gain=2:
+    # throttle-cmd-norm 0..0.5 -> throttle-pos-norm 0..1.0 (idle..100% MIL),
+    # throttle-cmd-norm 0.5..1.0 -> throttle-pos-norm 1.0..2.0 (afterburner).
+    throttle_props=("fcs/throttle-cmd-norm",),
+    mil_throttle_cmd=0.5,
+    afterburner_throttle_cmd=1.0,
+    use_native_trim=True,
+    elevator_pos_sign=-1.0,
+    aileron_rad_max=F16_MAX_AILERON_RAD,
+    tef_prop="fcs/tef-control",
+    tef_scale=-1.0,
+    lef_prop="fcs/lef-control",
+    speedbrake_binary=True,
+)
+
+_F22_PROFILE = _ModelProfile(
+    # F119-PW-1 uses augmethod=1 (augments only above ~0.99 throttle) on twin engines.
+    throttle_props=("fcs/throttle-cmd-norm", "fcs/throttle-cmd-norm[1]"),
+    mil_throttle_cmd=0.98,
+    afterburner_throttle_cmd=1.0,
+    use_native_trim=False,
+    elevator_pos_sign=1.0,
+    aileron_rad_max=None,
+    tef_prop="fcs/tef-pos-deg",
+    tef_scale=-MAX_SURFACE_DEFLECTION_TEF_DEG,
+    lef_prop="fcs/lef-pos-norm",
+    speedbrake_binary=False,
+)
+
+_MODEL_PROFILES: dict[str, _ModelProfile] = {
+    "f16": _F16_PROFILE,
+    "f22": _F22_PROFILE,
+}
 
 FLIGHT_TUNING_DEFAULTS: dict[str, float] = {
     "ias_authority_ref_kts": 160.0,
@@ -92,7 +144,7 @@ class FlightModel:
 
     def __init__(self, config: dict, frame: Any, terrain_height_fn: TerrainFn) -> None:
         flight_cfg = (config or {}).get("flight", {}) or {}
-        self._requested_model = str(flight_cfg.get("jsbsim_model", "f22"))
+        self._requested_model = str(flight_cfg.get("jsbsim_model", DEFAULT_MODEL))
         rate = float(flight_cfg.get("rate_hz", DEFAULT_RATE_HZ))
         self._rate_hz = rate if rate > 0 else DEFAULT_RATE_HZ
         self._frame = frame
@@ -104,6 +156,7 @@ class FlightModel:
         self.cg_height_m: float = 0.0   # CG height above the wheel contact plane
         self._fdm: Optional[jsbsim.FGFDMExec] = None
         self._root: str = ""
+        self._profile: _ModelProfile = _F16_PROFILE
         self._accumulator = 0.0
         self._sim_time = 0.0
         self._missing: set[str] = set()
@@ -111,7 +164,7 @@ class FlightModel:
         self._ground_offset_m = 0.0
         self._last_state = AircraftState()
         self._last_reset: Optional[tuple] = None
-        self._trim_throttle = 0.6
+        self._trim_throttle = 0.25
         self._crashed = False
         self._was_airborne = False
         self._runway = self._load_runway_config(config)
@@ -200,16 +253,21 @@ class FlightModel:
     # ------------------------------------------------------------------ setup
     def _candidate_roots(self) -> list[tuple[str, str]]:
         default_root = jsbsim.get_default_root_dir()
-        candidates = [
+        raw_candidates = [
             (BUNDLED_ROOT, self._requested_model),
             (default_root, self._requested_model),
         ]
-        candidates += [(default_root, name) for name in FALLBACK_MODELS]
-        return [
-            (root, name)
-            for root, name in candidates
-            if os.path.isfile(os.path.join(root, "aircraft", name, f"{name}.xml"))
-        ]
+        raw_candidates += [(default_root, name) for name in FALLBACK_MODELS]
+        seen: set[tuple[str, str]] = set()
+        out: list[tuple[str, str]] = []
+        for root, name in raw_candidates:
+            key = (root, name)
+            if key in seen:
+                continue
+            seen.add(key)
+            if os.path.isfile(os.path.join(root, "aircraft", name, f"{name}.xml")):
+                out.append(key)
+        return out
 
     def _load_fdm(self, root: str, name: str) -> jsbsim.FGFDMExec:
         fdm = jsbsim.FGFDMExec(root)
@@ -230,8 +288,19 @@ class FlightModel:
             self._root = root
             self.model_name_used = name
             self.model_source = "bundled" if root == BUNDLED_ROOT else "jsbsim-default"
+            self._profile = _MODEL_PROFILES.get(name, _F16_PROFILE)
+            self._trim_throttle = 0.5 * self._profile.mil_throttle_cmd
             return
         raise RuntimeError("No usable JSBSim aircraft model found: " + "; ".join(errors))
+
+    def _set_throttle(self, cmd: float) -> None:
+        for prop in self._profile.throttle_props:
+            self._set(prop, cmd)
+
+    def _set_brakes(self, cmd: float) -> None:
+        self._set("fcs/left-brake-cmd-norm", cmd)
+        self._set("fcs/right-brake-cmd-norm", cmd)
+        self._set("fcs/center-brake-cmd-norm", cmd)
 
     # ------------------------------------------------------------------ reset
     def reset(
@@ -250,6 +319,7 @@ class FlightModel:
         ``speed_kts`` (calibrated) and a best-effort level-flight trim.
         """
         self._fdm = self._load_fdm(self._root, self.model_name_used)
+        self._missing.clear()
         self._accumulator = 0.0
         self._sim_time = 0.0
         self._crashed = False
@@ -290,6 +360,7 @@ class FlightModel:
         gear = 1.0 if gear_down else 0.0
         f["gear/gear-cmd-norm"] = gear
         f["gear/gear-pos-norm"] = gear
+        self._set("fcs/fbw-override", 0.0)
         f["propulsion/set-running"] = -1
         f["position/terrain-elevation-asl-ft"] = terrain_m / FT_TO_M
         f.run_ic()
@@ -298,7 +369,15 @@ class FlightModel:
     def _min_gear_agl_ft(self) -> float:
         f = self._fdm
         count = int(f["gear/num-units"])
-        return min(f[f"gear/unit[{i}]/AGL-ft"] for i in range(count))
+        agls: list[float] = []
+        for i in range(count):
+            # STRUCTURE contact points (e.g. wingtips/intake in F-16) omit AGL-ft;
+            # only BOGEY landing-gear units expose it.
+            try:
+                agls.append(f[f"gear/unit[{i}]/AGL-ft"])
+            except KeyError:
+                continue
+        return min(agls) if agls else f["position/h-agl-ft"]
 
     def _reset_on_ground(
         self, lat: float, lon: float, terrain_m: float, heading_deg: float, speed_kts: float
@@ -310,56 +389,98 @@ class FlightModel:
         self.cg_height_m = max(0.0, self._fdm["position/h-agl-ft"] * FT_TO_M)
         self._ground_offset_m = self.cg_height_m
         f = self._fdm
-        self._set("fcs/throttle-cmd-norm", 0.0)
-        self._set("fcs/throttle-cmd-norm[1]", 0.0)
-        self._set("fcs/left-brake-cmd-norm", 1.0)
-        self._set("fcs/right-brake-cmd-norm", 1.0)
+        self._set_throttle(0.0)
+        self._set_brakes(1.0)
         for _ in range(int(GROUND_SETTLE_S * self._rate_hz)):
             f.run()
-        self._set("fcs/left-brake-cmd-norm", 0.0)
-        self._set("fcs/right-brake-cmd-norm", 0.0)
+        self._set_brakes(0.0)
         self.trim_info = {"mode": "ground", "settled_s": GROUND_SETTLE_S}
 
     def _reset_airborne(
         self, lat: float, lon: float, alt_m: float, terrain_m: float,
         heading_deg: float, speed_kts: float,
     ) -> None:
-        """Iteratively find alpha + throttle for ~level flight (FCS stays in loop).
+        """Trim the aircraft for steady level flight with its FCS active."""
+        if self._profile.use_native_trim:
+            if self._reset_airborne_native_trim(lat, lon, alt_m, terrain_m, heading_deg, speed_kts):
+                return
+        self._reset_airborne_iterative(lat, lon, alt_m, terrain_m, heading_deg, speed_kts)
 
-        JSBSim's FDM trim cannot converge with the F-22 pitch-rate FCS active, so
-        we fly short runs from the initial conditions and adjust alpha from the
-        resulting flight-path angle and throttle from the speed trend.
-        """
+    def _reset_airborne_native_trim(
+        self, lat: float, lon: float, alt_m: float, terrain_m: float,
+        heading_deg: float, speed_kts: float,
+    ) -> bool:
+        """Use JSBSim's built-in trim solver (works cleanly with the F-16 FBW FCS)."""
         f = self._fdm
+        self._apply_ic(lat, lon, alt_m, terrain_m, heading_deg, speed_kts, False)
+        method = ""
+        for mode, label in ((1, "jsbsim-full"), (0, "jsbsim-longitudinal")):
+            try:
+                f.do_trim(mode)
+                method = label
+                break
+            except Exception:  # noqa: BLE001 - fall back to next trim mode
+                self._apply_ic(lat, lon, alt_m, terrain_m, heading_deg, speed_kts, False)
+        if not method:
+            return False
+        throttle = _clamp(
+            self._get("fcs/throttle-cmd-norm"), 0.0, self._profile.afterburner_throttle_cmd
+        )
+        self._trim_throttle = throttle
+        self._ground_offset_m = 0.0
+        self._set_throttle(throttle)
+        gamma = math.degrees(
+            math.atan2(f["velocities/h-dot-fps"], max(f["velocities/vt-fps"], 1.0))
+        )
+        self.trim_info = {
+            "mode": "airborne",
+            "method": method,
+            "alpha_deg": self._get("aero/alpha-deg"),
+            "throttle_cmd": throttle,
+            "pitch_trim_cmd": self._get("fcs/pitch-trim-cmd-norm"),
+            "residual_gamma_deg": gamma,
+            "residual_accel_kts_s": 0.0,
+        }
+        return True
+
+    def _reset_airborne_iterative(
+        self, lat: float, lon: float, alt_m: float, terrain_m: float,
+        heading_deg: float, speed_kts: float,
+    ) -> None:
+        """Iteratively find alpha + throttle for ~level flight (for FCS loops where do_trim fails)."""
+        f = self._fdm
+        mil = self._profile.mil_throttle_cmd
         alpha = 4.5
-        throttle = self._trim_throttle
+        throttle = _clamp(self._trim_throttle, 0.1 * mil, mil)
         gamma = 0.0
         accel = 0.0
         for _ in range(TRIM_ITERATIONS):
             self._apply_ic(lat, lon, alt_m, terrain_m, heading_deg, speed_kts, False, alpha)
-            self._set("fcs/throttle-cmd-norm", throttle)
-            self._set("fcs/throttle-cmd-norm[1]", throttle)
+            self._set_throttle(throttle)
             steps = int(TRIM_RUN_S * self._rate_hz)
             for _s in range(steps):
                 f.run()
             gamma = math.degrees(math.atan2(f["velocities/h-dot-fps"], max(f["velocities/vt-fps"], 1.0)))
             accel = (f["velocities/vc-kts"] - speed_kts) / TRIM_RUN_S
             alpha = _clamp(alpha - 0.7 * gamma, 1.0, 12.0)
-            throttle = _clamp(throttle - 0.05 * accel, 0.1, MIL_THROTTLE)
+            throttle = _clamp(throttle - 0.05 * accel * mil, 0.1 * mil, mil)
         self._trim_throttle = throttle
         self._apply_ic(lat, lon, alt_m, terrain_m, heading_deg, speed_kts, False, alpha)
         self._ground_offset_m = 0.0
-        self._set("fcs/throttle-cmd-norm", throttle)
-        self._set("fcs/throttle-cmd-norm[1]", throttle)
+        self._set_throttle(throttle)
         self.trim_info = {
-            "mode": "airborne", "alpha_deg": alpha, "throttle_cmd": throttle,
-            "residual_gamma_deg": gamma, "residual_accel_kts_s": accel,
+            "mode": "airborne",
+            "method": "iterative",
+            "alpha_deg": alpha,
+            "throttle_cmd": throttle,
+            "residual_gamma_deg": gamma,
+            "residual_accel_kts_s": accel,
         }
 
     @property
     def trim_throttle(self) -> float:
         """Throttle (0..1, non-afterburner) found by the last airborne trim."""
-        return self._trim_throttle / MIL_THROTTLE
+        return _clamp(self._trim_throttle / self._profile.mil_throttle_cmd, 0.0, 1.0)
 
     # ------------------------------------------------------------------- step
     def step(self, dt: float, controls: ControlInputs) -> AircraftState:
@@ -440,8 +561,9 @@ class FlightModel:
         return _clamp(roll * self._ias_authority_scale(ias_kts, "roll"), -1.0, 1.0)
 
     def _apply_controls(self, c: ControlInputs) -> None:
+        p = self._profile
         throttle = _clamp(c.throttle, 0.0, 1.0)
-        cmd = AFTERBURNER_THROTTLE if c.afterburner else throttle * MIL_THROTTLE
+        cmd = p.afterburner_throttle_cmd if c.afterburner else throttle * p.mil_throttle_cmd
         yaw = _clamp(c.yaw, -1.0, 1.0)
         brakes = _clamp(c.brakes, 0.0, 1.0)
         ias = max(0.0, _finite(self._get("velocities/vc-kts"), self._last_state.ias_kts))
@@ -451,17 +573,18 @@ class FlightModel:
         self._set("fcs/aileron-cmd-norm", roll_cmd)
         self._set("fcs/rudder-cmd-norm", -yaw)
         self._set("fcs/steer-cmd-norm", yaw)
-        self._set("fcs/throttle-cmd-norm", cmd)
-        self._set("fcs/throttle-cmd-norm[1]", cmd)
+        self._set_throttle(cmd)
         brake_cmd = brakes
         if bool(self._get("gear/wow") > 0.5):
             lat, lon = self._fdm["position/lat-geod-deg"], self._fdm["position/long-gc-deg"]
             x, y = self._frame.to_local(lat, lon)
             if not self._on_runway_surface(x, y):
                 brake_cmd = _clamp(brakes + DIRT_EXTRA_BRAKE, 0.0, 1.0)
-        self._set("fcs/left-brake-cmd-norm", brake_cmd)
-        self._set("fcs/right-brake-cmd-norm", brake_cmd)
-        self._set("fcs/speedbrake-cmd-norm", _clamp(c.speedbrake, 0.0, 1.0))
+        self._set_brakes(brake_cmd)
+        sb = _clamp(c.speedbrake, 0.0, 1.0)
+        if p.speedbrake_binary:
+            sb = 1.0 if sb >= 0.5 else 0.0
+        self._set("fcs/speedbrake-cmd-norm", sb)
         self._set("gear/gear-cmd-norm", 1.0 if c.gear_down else 0.0)
     def _update_terrain(self) -> None:
         f = self._fdm
@@ -520,6 +643,7 @@ class FlightModel:
     # ------------------------------------------------------------------ state
     def _read_state(self) -> AircraftState:
         g = self._get
+        p = self._profile
         lat = g("position/lat-geod-deg")
         lon = g("position/long-gc-deg")
         x, y = self._frame.to_local(lat, lon)
@@ -528,16 +652,24 @@ class FlightModel:
         on_ground = bool(g("gear/wow") > 0.5) or agl_m < 0.3 or self._clamped
         aoa_raw = g("aero/alpha-deg")
         aoa = self._display_aoa_deg(aoa_raw)
-        elevator = _clamp(g("fcs/elevator-pos-norm"), -1.0, 1.0)
-        flaperon = _clamp(-g("fcs/tef-pos-deg") / MAX_SURFACE_DEFLECTION_TEF_DEG, -1.0, 1.0)
-        if "fcs/lef-pos-norm" in self._missing:
+        elevator = _clamp(p.elevator_pos_sign * g("fcs/elevator-pos-norm"), -1.0, 1.0)
+        if p.aileron_rad_max:
+            ail_l = _clamp(-g("fcs/left-aileron-pos-rad") / p.aileron_rad_max, -1.0, 1.0)
+            ail_r = _clamp(-g("fcs/right-aileron-pos-rad") / p.aileron_rad_max, -1.0, 1.0)
+        else:
+            ail_l = _clamp(-g("fcs/left-aileron-pos-norm"), -1.0, 1.0)
+            ail_r = _clamp(-g("fcs/right-aileron-pos-norm"), -1.0, 1.0)
+        flaperon = _clamp(g(p.tef_prop) / p.tef_scale, -1.0, 1.0)
+        lef_val = g(p.lef_prop)
+        if p.lef_prop in self._missing:
             lef = _clamp((aoa_raw - 2.0) / 18.0, 0.0, 1.0)
         else:
-            lef = _clamp(g("fcs/lef-pos-norm"), 0.0, 1.0)
+            lef = _clamp(lef_val, 0.0, 1.0)
+        tvc_val = g("fcs/tvc-pos-norm")
         if "fcs/tvc-pos-norm" in self._missing:
             nozzle = _clamp(0.5 * elevator, -1.0, 1.0)
         else:
-            nozzle = _clamp(g("fcs/tvc-pos-norm"), -1.0, 1.0)
+            nozzle = _clamp(tvc_val, -1.0, 1.0)
         vs_fpm = self._read_vs_fpm()
         ias_kts = self._read_indicated_airspeed_kts(on_ground, aoa_raw)
         state = AircraftState(
@@ -562,8 +694,8 @@ class FlightModel:
             throttle_pos=_clamp(g("fcs/throttle-pos-norm"), 0.0, 1.0),
             on_ground=on_ground,
             elevator=elevator,
-            aileron_left=_clamp(-g("fcs/left-aileron-pos-norm"), -1.0, 1.0),
-            aileron_right=_clamp(-g("fcs/right-aileron-pos-norm"), -1.0, 1.0),
+            aileron_left=ail_l,
+            aileron_right=ail_r,
             flaperon_left=flaperon,
             flaperon_right=flaperon,
             rudder=_clamp(-g("fcs/rudder-pos-norm"), -1.0, 1.0),

@@ -30,7 +30,7 @@ class _StubFrame:
 
 
 def _make(terrain=lambda x, y: 600.0, cfg=None) -> FlightModel:
-    return FlightModel(cfg or {"flight": {"jsbsim_model": "f22", "rate_hz": 120}},
+    return FlightModel(cfg if cfg is not None else {"flight": {"rate_hz": 120}},
                        _StubFrame(*ORIGIN), terrain)
 
 
@@ -51,20 +51,31 @@ def airborne():
     start = model.reset(*ORIGIN, 3000.0, 90.0, 250.0, False)
     ctl = ControlInputs(throttle=model.trim_throttle, gear_down=False)
     samples = [start]
-    for _ in range(30):
+    for _ in range(60):
         samples.append(_run(model, 1.0, ctl))
     return model, start, samples
 
 
-def test_loads_f22_from_bundled_data():
+def test_loads_f16_by_default_from_jsbsim_data():
     model = _make()
+    assert model.model_name_used == "f16"
+    assert model.model_source == "jsbsim-default"
+
+
+def test_config_switch_loads_bundled_f22():
+    model = _make(cfg={"flight": {"jsbsim_model": "f22", "rate_hz": 120}})
     assert model.model_name_used == "f22"
     assert model.model_source == "bundled"
+    s0 = model.reset(*ORIGIN, 3000.0, 90.0, 250.0, False)
+    assert _finite_state(s0)
+    s1 = _run(model, 5.0, ControlInputs(throttle=model.trim_throttle, gear_down=False))
+    assert _finite_state(s1) and not s1.on_ground
 
 
 def test_unknown_model_falls_back_to_f16():
     model = _make(cfg={"flight": {"jsbsim_model": "does-not-exist"}})
     assert model.model_name_used == "f16"
+    assert model.model_source == "jsbsim-default"
     state = model.reset(*ORIGIN, 3000.0, 0.0, 250.0, False)
     assert _finite_state(state)
 
@@ -75,7 +86,7 @@ def test_step_before_reset_raises():
 
 
 def test_airborne_reset_state(airborne):
-    _, start, _ = airborne
+    model, start, _ = airborne
     assert not start.on_ground
     assert start.gear_pos == 0.0
     assert start.ias_kts == pytest.approx(250.0, abs=3.0)
@@ -83,21 +94,25 @@ def test_airborne_reset_state(airborne):
     assert start.heading_deg == pytest.approx(90.0, abs=1.0)
     assert start.lat_deg == pytest.approx(ORIGIN[0], abs=1e-3)
     assert abs(start.x_m) < 50.0 and abs(start.y_m) < 50.0
+    assert model.trim_info.get("method") in ("jsbsim-full", "jsbsim-longitudinal")
+    assert 0.1 < model.trim_throttle < 0.9
 
 
-def test_airborne_30s_neutral_stays_sane(airborne):
+def test_airborne_60s_neutral_level_flight(airborne):
     _, start, samples = airborne
     assert all(_finite_state(s) for s in samples)
+    mid = samples[30]
     last = samples[-1]
-    assert last.sim_time_s == pytest.approx(30.0, abs=0.1)
+    assert mid.sim_time_s == pytest.approx(30.0, abs=0.1)
+    assert last.sim_time_s == pytest.approx(60.0, abs=0.1)
     assert not last.on_ground
-    assert abs(last.alt_msl_m - start.alt_msl_m) < 400.0
-    assert 180.0 < last.ias_kts < 330.0
-    assert abs(last.roll_deg) < 10.0
-    assert abs(last.pitch_deg) < 20.0
-    assert abs(last.heading_deg - 90.0) < 10.0
-    assert 0.5 < min(s.g_load for s in samples) and max(s.g_load for s in samples) < 2.0
-    assert last.x_m > 3000.0  # flying east at ~250 kts for 30 s
+    assert abs(last.alt_msl_m - start.alt_msl_m) < 100.0
+    assert 220.0 < last.ias_kts < 280.0
+    assert abs(last.roll_deg) < 5.0
+    assert abs(last.pitch_deg) < 15.0
+    assert abs(last.heading_deg - 90.0) < 5.0
+    assert 0.7 < min(s.g_load for s in samples) and max(s.g_load for s in samples) < 1.5
+    assert last.x_m > 7000.0  # flying east at ~250 kts for 60 s
 
 
 def test_airborne_surfaces_in_range(airborne):
@@ -128,7 +143,15 @@ def test_ground_reset_on_terrain():
 def test_ground_engines_running_and_takeoff_roll_accelerates():
     model = _make()
     model.reset(*ORIGIN, 600.0, 90.0, 0.0, True)
+    assert model._fdm["propulsion/engine/n1"] >= 35.0
+    s_mil = _run(model, 5.0, ControlInputs(throttle=1.0, afterburner=False))
+    mil_thrust = model._fdm["propulsion/engine/thrust-lbs"]
+    assert s_mil.throttle_pos == pytest.approx(1.0, abs=0.01)
+    assert mil_thrust > 10_000.0
+    model.reset(*ORIGIN, 600.0, 90.0, 0.0, True)
     s = _run(model, 8.0, ControlInputs(throttle=1.0, afterburner=True))
+    ab_thrust = model._fdm["propulsion/engine/thrust-lbs"]
+    assert ab_thrust > mil_thrust * 1.3
     assert s.tas_mps > 30.0
     assert s.throttle_pos == pytest.approx(1.0, abs=0.01)
     assert s.x_m > 50.0
@@ -166,8 +189,8 @@ def test_yaw_right_turns_right_in_air():
     model = _make()
     model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
     ctl = ControlInputs(throttle=model.trim_throttle, gear_down=False, yaw=0.5)
-    s = _run(model, 1.0, ctl)
-    assert s.heading_deg > 90.5
+    s = _run(model, 2.0, ctl)
+    assert s.heading_deg > 90.3
     assert s.rudder > 0.0
 
 
@@ -176,8 +199,13 @@ def test_speedbrake_and_gear_commands():
     model.reset(*ORIGIN, 3000.0, 90.0, 200.0, False)
     s = _run(model, 4.0, ControlInputs(throttle=model.trim_throttle, gear_down=False, speedbrake=1.0))
     assert s.speedbrake > 0.9
+    # F-16 speedbrake FCS switch uses exact equality to 1; verify >=0.5 maps cleanly
+    s_half = _run(model, 2.0, ControlInputs(throttle=model.trim_throttle, gear_down=False, speedbrake=0.6))
+    assert s_half.speedbrake > 0.9
     s = _run(model, 12.0, ControlInputs(throttle=model.trim_throttle, gear_down=True))
     assert s.gear_pos > 0.9
+    # Below 250 kt the F-16 FCS deploys trailing-edge flaps (negative = TE down)
+    assert s.flaperon_left < -0.5 and s.flaperon_right < -0.5
 
 
 def test_paused_does_not_advance():
@@ -228,12 +256,16 @@ def test_takeoff_rotation_and_climb():
 
 def test_full_roll_rate_sensible_at_cruise():
     model = _make()
-    model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
-    base = ControlInputs(throttle=model.trim_throttle, gear_down=False)
-    s0 = _run(model, 0.5, base)
-    model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
-    s1 = _run(model, 3.0, ControlInputs(throttle=model.trim_throttle, roll=1.0, gear_down=False))
-    rate = abs(s1.roll_deg - s0.roll_deg) / 3.0
+    s0 = model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
+    ctl = ControlInputs(throttle=model.trim_throttle, roll=1.0, gear_down=False)
+    total_roll = 0.0
+    prev_phi = s0.roll_deg
+    for _ in range(3 * 60):
+        s = model.step(1 / 60, ctl)
+        dphi = ((s.roll_deg - prev_phi + 180.0) % 360.0) - 180.0
+        total_roll += dphi
+        prev_phi = s.roll_deg
+    rate = abs(total_roll) / 3.0
     assert 10.0 <= rate <= 220.0
 
 
@@ -263,8 +295,8 @@ def test_takeoff_accel_not_spurious():
         samples.append(model.step(1 / 60, ctl))
     t3 = samples[int(3 * 60) - 1].ias_kts
     t10 = samples[int(10 * 60) - 1].ias_kts
-    assert t3 < 55
-    assert 120 < t10 < 175
+    assert 20.0 < t3 < 95.0
+    assert 150.0 < t10 < 260.0
 
 
 def test_hard_landing_triggers_crash():
@@ -282,7 +314,7 @@ def test_hard_landing_triggers_crash():
 
 def test_off_runway_roll_slower_than_runway():
     rw_cfg = {
-        "flight": {"jsbsim_model": "f22", "rate_hz": 120},
+        "flight": {"jsbsim_model": "f16", "rate_hz": 120},
         "location": {
             "runway": True,
             "runway_heading_deg": 90.0,

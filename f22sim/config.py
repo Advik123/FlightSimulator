@@ -41,7 +41,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "terrain_size_m": 60000.0,
         "view_distance_m": 30000.0,
     },
-    "flight": {"jsbsim_model": "f22", "rate_hz": 120},
+    "flight": {"jsbsim_model": "f16", "rate_hz": 120},
     "input": {"joystick": True, "mouse_flight": False},
     "model": {"glb_path": "F-22 Model/F22_Raptor_v3.glb"},
 }

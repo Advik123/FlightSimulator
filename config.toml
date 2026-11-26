@@ -56,7 +56,7 @@ horizon_color = [0.83, 0.71, 0.56]
 zenith_color = [0.26, 0.48, 0.84]
 
 [flight]
-jsbsim_model = "f22"
+jsbsim_model = "f16"          # "f16" (default, JSBSim official F-16 FCS) or "f22" (bundled legacy F-22)
 rate_hz = 120
 # Stick authority and limiter tuning (see docs/FLIGHT_TUNING.md)
 ias_authority_ref_kts = 160.0
