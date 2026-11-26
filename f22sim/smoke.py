@@ -101,7 +101,6 @@ def smoke(config: dict, out_dir: Path) -> int:
             _check(results, "runway: sits wheels-down", s.on_ground and abs(s.alt_agl_m) < 1.5 and abs(s.pitch_deg) < 3,
                    f"on_ground={s.on_ground} agl={s.alt_agl_m:.2f} pitch={s.pitch_deg:.2f} gear={s.gear_pos}")
             _shot(app, "runway_chase", out_dir)
-            _shot(app, "edwards_runway", out_dir, filename="screenshots_edwards_runway.png")
             script.set(throttle=1.0, afterburner=True)
             t = _run(app, script, 60.0, until=lambda st: st.ias_kts >= 160)
             _check(results, "runway: roll reaches rotation speed", app.state.ias_kts >= 160,

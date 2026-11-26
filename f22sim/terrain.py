@@ -1,4 +1,4 @@
-"""Flat placeholder terrain: one level ground plane plus the runway card.
+"""Flat placeholder terrain: one level ground plane.
 
 This module is the only place that knows the ground is flat. Everything else
 uses the ``Terrain`` protocol (``height_at``, ``update``, ``elevation_at_origin``,
@@ -10,7 +10,6 @@ Coordinates: +X east, +Y north, +Z up, metres MSL (see ``geo.LocalFrame``).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any, Mapping, Protocol
 
 from panda3d.core import NodePath
@@ -20,8 +19,6 @@ GROUND_EXTENT_M = 80_000.0  # edge length of the ground plane, centred on the or
 GROUND_CELL_M = 1_000.0  # plane is split into cells so fixed-function fog varies smoothly
 GROUND_TILE_M = 32.0  # metres per repeat of the ground texture
 VIEW_DISTANCE_M = 50_000.0  # far clip and fog reference; the plane edge is 40 km out
-RUNWAY_LIFT_M = 0.03  # runway card above the ground plane
-RUNWAY_DEPTH_OFFSET = 40  # keeps the runway ahead of the ground in the depth test at range
 
 
 class Terrain(Protocol):
@@ -72,36 +69,15 @@ def _ground_geom_node(extent_m: float, cell_m: float) -> Any:
     return node
 
 
-@dataclass(frozen=True)
-class _Runway:
-    enabled: bool
-    heading_deg: float
-    length_m: float
-    width_m: float
-
-
 class FlatTerrain:
-    """Level ground at ``[terrain] flat_elevation_m`` with the runway card on top.
-
-    Config keys (all optional): ``[terrain] flat_elevation_m``; ``[location] runway,
-    runway_heading_deg, runway_length_m, runway_width_m``.
-    """
+    """Level ground at ``[terrain] flat_elevation_m``."""
 
     def __init__(self, base: Any, config: Mapping[str, Any]) -> None:
         terrain_cfg = config.get("terrain", {}) or {}
-        loc = config.get("location", {}) or {}
         self.elevation_at_origin = float(terrain_cfg.get("flat_elevation_m", DEFAULT_FLAT_ELEVATION_M))
         self.view_distance_m = VIEW_DISTANCE_M
-        self._runway = _Runway(
-            bool(loc.get("runway", True)),
-            float(loc.get("runway_heading_deg", 58.0)),
-            float(loc.get("runway_length_m", 3000.0)),
-            float(loc.get("runway_width_m", 60.0)),
-        )
         self.node = base.render.attach_new_node("terrain")
         self._build_ground()
-        if self._runway.enabled:
-            self._build_runway()
 
     def height_at(self, x_m: float, y_m: float) -> float:
         return self.elevation_at_origin
@@ -115,31 +91,6 @@ class FlatTerrain:
         ground = self.node.attach_new_node(_ground_geom_node(GROUND_EXTENT_M, GROUND_CELL_M))
         ground.set_pos(0.0, 0.0, self.elevation_at_origin)
         ground.set_texture(ground_texture())
-
-    def _build_runway(self) -> None:
-        from panda3d.core import CardMaker, NodePath, TextureStage
-
-        from .shaders.material import runway_texture
-
-        rw = self._runway
-        root = NodePath("runway")
-        root.reparent_to(self.node)
-        root.set_pos(0.0, 0.0, self.elevation_at_origin + RUNWAY_LIFT_M)
-        root.set_h(-rw.heading_deg)
-        root.set_light_off(1)
-        root.set_shader_off(1)
-        root.set_bin("fixed", 30)
-
-        cm = CardMaker("runway-pavement")
-        cm.set_frame(-rw.width_m / 2, rw.width_m / 2, -rw.length_m / 2, rw.length_m / 2)
-        cm.set_has_uvs(True)
-        card = root.attach_new_node(cm.generate())
-        card.set_p(-90)
-        card.set_depth_write(True, 1)
-        card.set_depth_offset(RUNWAY_DEPTH_OFFSET)
-        card.set_texture(TextureStage("runway-albedo"), runway_texture())
-        card.set_color(1.0, 1.0, 1.0, 1.0)
-        self.runway_node = root
 
 
 def create_terrain(base: Any, config: Mapping[str, Any]) -> Terrain:
