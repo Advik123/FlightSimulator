@@ -1,0 +1,75 @@
+"""App-level spawn, reset and airborne checks on the flat terrain (offscreen, in a subprocess)."""
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import pytest
+
+from tests.conftest import ROOT
+
+SCRIPT = """
+import dataclasses
+from f22sim.app import SimApp
+from f22sim.config import load_config
+from f22sim.types import ControlInputs
+
+cfg = load_config('config.toml')
+cfg['graphics'].update(width=320, height=180)
+cfg['model']['glb_path'] = {glb!r}
+cfg['start']['on_runway'] = {on_runway}
+ground = cfg['terrain']['flat_elevation_m']
+app = SimApp(cfg, offscreen=True)
+
+live = {{'controls': ControlInputs(gear_down=True)}}
+app.input.poll = lambda dt: live['controls']
+
+
+def run(seconds):
+    for _ in range(int(round(seconds * 60))):
+        app.advance(1 / 60)
+
+
+def check_on_runway(tag):
+    s = app.state
+    root_z = app.aircraft.get_z(app.render)
+    assert abs(root_z - ground) < 0.01, (tag, root_z)
+    assert abs(s.roll_deg) < 0.1 and abs(s.pitch_deg) < 0.5, (tag, s.pitch_deg, s.roll_deg)
+    assert s.on_ground and s.ias_kts < 0.5, (tag, s.ias_kts)
+    assert not app.aircraft.is_hidden(), tag
+    for name in ('velocities/p-rad_sec', 'velocities/q-rad_sec', 'velocities/r-rad_sec'):
+        assert abs(app.flight._fdm[name]) < 1e-4, (tag, name)
+
+
+if {on_runway}:
+    check_on_runway('spawn')
+    x0, y0 = app.state.x_m, app.state.y_m
+    live['controls'] = ControlInputs(throttle=1.0, afterburner=True, gear_down=True)
+    run(8.0)
+    moved = ((app.state.x_m - x0) ** 2 + (app.state.y_m - y0) ** 2) ** 0.5
+    assert moved > 100.0 and app.state.on_ground, (moved, app.state)
+    app.aircraft.hide()
+    live['controls'] = ControlInputs(reset=True, gear_down=True)
+    run(1 / 60)
+    live['controls'] = ControlInputs(gear_down=True)
+    run(1 / 60)
+    check_on_runway('reset')
+    print('SPAWN_RESET_OK')
+else:
+    s = app.state
+    assert not s.on_ground and abs(s.alt_msl_m - cfg['start']['alt_msl_m']) < 5.0, s
+    live['controls'] = ControlInputs(throttle=app.flight.trim_throttle, gear_down=False)
+    for _ in range(120 * 60):
+        app.advance(1 / 60)
+        assert not app.crashed, app.state
+    assert not app.state.on_ground and app.state.alt_agl_m > 500.0, app.state
+    print('AIRBORNE_OK', round(app.state.alt_agl_m))
+"""
+
+
+@pytest.mark.parametrize("on_runway, marker", [(True, "SPAWN_RESET_OK"), (False, "AIRBORNE_OK")])
+def test_app_spawn_reset_and_airborne_no_crash(on_runway, marker):
+    glb = str(ROOT / "F-22 Model" / "F22_Raptor_v3.glb")
+    script = SCRIPT.format(glb=glb, on_runway=on_runway)
+    out = subprocess.run([sys.executable, "-c", script], cwd=ROOT, capture_output=True, text=True, timeout=600)
+    assert marker in out.stdout, out.stdout[-1500:] + out.stderr[-2500:]

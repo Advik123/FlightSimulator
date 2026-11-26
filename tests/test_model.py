@@ -146,7 +146,7 @@ def test_config_does_not_mutate_defaults(tmp_path):
 
 
 @pytest.mark.parametrize("text", ["[location]\norigin_lat = 123\n", "[flight]\nrate_hz = 'fast'\n",
-                                  "[graphics]\nwidth = true\n"])
+                                  "[graphics]\nwidth = true\n", "[terrain]\nflat_elevation_m = 99999\n"])
 def test_config_validation(tmp_path, text):
     p = tmp_path / "c.toml"
     p.write_text(text)
