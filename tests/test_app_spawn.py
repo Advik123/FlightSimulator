@@ -54,7 +54,16 @@ if {on_runway}:
     live['controls'] = ControlInputs(gear_down=True)
     run(1 / 60)
     check_on_runway('reset')
-    print('SPAWN_RESET_OK')
+    live['controls'] = ControlInputs(throttle=1.0, afterburner=True, gear_down=True)
+    for _ in range(60 * 60):
+        app.advance(1 / 60)
+        if app.state.ias_kts >= 160.0:
+            break
+    assert app.state.ias_kts >= 160.0 and app.state.on_ground, app.state
+    live['controls'] = ControlInputs(throttle=1.0, afterburner=True, pitch=0.25, gear_down=True)
+    run(10.0)
+    assert not app.state.on_ground and app.state.alt_agl_m > 30.0, app.state
+    print('TAKEOFF_OK')
 else:
     s = app.state
     assert not s.on_ground and abs(s.alt_msl_m - cfg['start']['alt_msl_m']) < 5.0, s
@@ -67,7 +76,7 @@ else:
 """
 
 
-@pytest.mark.parametrize("on_runway, marker", [(True, "SPAWN_RESET_OK"), (False, "AIRBORNE_OK")])
+@pytest.mark.parametrize("on_runway, marker", [(True, "TAKEOFF_OK"), (False, "AIRBORNE_OK")])
 def test_app_spawn_reset_and_airborne_no_crash(on_runway, marker):
     glb = str(ROOT / "F-22 Model" / "F22_Raptor_v3.glb")
     script = SCRIPT.format(glb=glb, on_runway=on_runway)
