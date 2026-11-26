@@ -37,7 +37,7 @@ All keys are optional; missing ones use defaults.
 
 | Section | Keys |
 |---|---|
-| `[location]` | `name`, `origin_lat`, `origin_lon`, `runway`, `runway_heading_deg`, `runway_length_m`, `runway_width_m` |
+| `[location]` | `name`, `origin_lat`, `origin_lon`, `runway`, `runway_heading_deg`, `runway_length_m`, `runway_width_m` (the runway keys only set the ground-roll physics strip, see below) |
 | `[start]` | `lat`, `lon` (default: origin), `alt_msl_m`, `heading_deg`, `speed_kts`, `on_runway` |
 | `[terrain]` | `flat_elevation_m` (default `702.0`, Edwards runway 04R) |
 | `[graphics]` | `width`, `height`, `fullscreen` (plus the optional visual keys below) |
@@ -46,8 +46,15 @@ All keys are optional; missing ones use defaults.
 | `[model]` | `glb_path` |
 
 With `on_runway = false` you start airborne at `alt_msl_m` (1500 m) doing `speed_kts` (250).
-With `on_runway = true` you start on the runway threshold, resting on the gear at
+With `on_runway = true` you start at the 04R threshold position, resting on the gear at
 `[terrain] flat_elevation_m` plus the gear height, with zero rates. `R` returns to the same start.
+
+## Runway strip (physics only)
+
+The `[location]` keys `runway`, `runway_heading_deg`, `runway_length_m` and
+`runway_width_m` describe a strip used only by the flight model: the brakes get an extra
+0.12 whenever the jet is on the ground off the strip. The strip is not drawn; the ground
+is a plain flat plane. Set `runway = false` to apply no extra braking anywhere.
 
 ## Terrain (flat placeholder)
 
@@ -63,7 +70,7 @@ shaders, and the fetch scripts were removed. The only terrain-specific logic liv
   as `position/terrain-elevation-asl-ft`, so ground contact and the gear work as normal.
 - The ground is a grid of 1 km cells with a procedurally generated, tiled desert texture
   (mipmapped, 16x anisotropic). The grid is only there so fixed-function fog varies
-  smoothly across the plane. The runway card is drawn a few centimetres above the plane.
+  smoothly across the plane. Nothing else is drawn on the ground.
 - A real terrain should be a new class that implements the same protocol. Nothing outside
   `terrain.py` should need to change.
 
@@ -74,7 +81,7 @@ shaders, and the fetch scripts were removed. The only terrain-specific logic liv
 ```
 
 Tests run headless (no window required). They cover the flat terrain (constant height,
-config, ground and runway geometry, texture settings), the material helpers, the flight
+config, ground geometry, texture settings), the material helpers, the flight
 model (gear-resting spawn, airborne run with no crash), and the app (runway spawn, reset,
 airborne start) in an offscreen subprocess.
 
@@ -113,7 +120,7 @@ Optional `[graphics]` keys. Every one has a default, so `config.toml` does not n
 | `fog_color` | `[0.83, 0.71, 0.56]` | Haze the ground and the jet fade toward |
 | `fog_start_ratio` | `0.12` | Haze start, as a fraction of the 50 km view distance |
 | `fog_end_ratio` | `0.8` | Haze fully opaque, as a fraction of the 50 km view distance (40 km, where the plane ends in `config.toml`) |
-| `contact_shadow` | `true` | Soft ground shadow under the jet while it is on the runway |
+| `contact_shadow` | `true` | Soft ground shadow under the jet while it is on the ground |
 
 ## Known caveats
 
