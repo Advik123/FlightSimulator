@@ -1,4 +1,4 @@
-# F-22 Raptor Flight Simulator
+# Flight Simulator (F-16 default, F-22 legacy)
 
 ## Requirements
 
@@ -26,9 +26,11 @@ The jet starts on runway 04R at Edwards AFB, CA (`on_runway = true` in `config.t
 Set `on_runway = false` for an airborne start over the base.
 
 Flight dynamics and fly-by-wire control laws use JSBSim's official built-in **F-16**
-(`aircraft/f16`, loaded from the `jsbsim` package) while preserving the F-22 visual
-model, HUD, and presentation. To switch back to the legacy bundled community F-22
-model, set `jsbsim_model = "f22"` under `[flight]` in `config.toml`.
+(`aircraft/f16`, loaded from the `jsbsim` package). The window title and default visual
+follow the configured model: the F-16 setting shows a procedural F-16 stand-in (the
+repository does not ship a licensed F-16 mesh) with its own landing gear, and the HUD is
+unchanged. To switch back to the legacy bundled community F-22 model and its glTF visual,
+set `jsbsim_model = "f22"` under `[flight]` in `config.toml`.
 
 ## Controls
 

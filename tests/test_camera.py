@@ -149,3 +149,15 @@ def test_orbit_clamps(rig):
     assert rig._orbit_distance == cam_mod.ORBIT_MIN_M
     rig.orbit_drag(0.0, -100.0)
     assert rig._orbit_pitch == 85.0
+
+
+def test_chase_camera_is_lifted_above_high_ground(panda_base):
+    root = panda_base.render.attach_new_node("ground_test_aircraft")
+
+    def ground(x, y):
+        return 520.0 if y < -10.0 else 0.0
+
+    rig = CameraRig(panda_base, root, ground_fn=ground)
+    for _ in range(30):
+        rig.update(0.016, make_state(z=500.0))
+    assert panda_base.camera.get_z(panda_base.render) >= 520.0 + cam_mod.MIN_CAMERA_CLEARANCE_M - 1e-3

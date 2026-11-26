@@ -299,17 +299,72 @@ def test_takeoff_accel_not_spurious():
     assert 150.0 < t10 < 260.0
 
 
-def test_hard_landing_triggers_crash():
+def _run_states(model: FlightModel, seconds: float, controls: ControlInputs, dt: float = 1 / 60):
+    return [model.step(dt, controls) for _ in range(int(seconds / dt))]
+
+
+def test_hard_landing_triggers_crash(monkeypatch):
     model = _make()
     model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
     model._was_airborne = True
-    f = model._fdm
-    f["position/h-sl-ft"] = 620.0
-    f["gear/wow"] = 1.0
-    f["velocities/h-dot-fps"] = -40.0
-    f["attitude/theta-deg"] = -18.0
+    monkeypatch.setattr(model, "_wow", lambda: True)
     s = model._read_state()
     assert s.crashed
+    assert model.crash_reason == "gear_up_landing"
+
+
+def test_airborne_flight_at_altitude_never_crashes():
+    model = _make()
+    model.reset(*ORIGIN, 3000.0, 90.0, 250.0, False)
+    states = _run_states(model, 20.0, ControlInputs(throttle=model.trim_throttle, gear_down=False))
+    assert not any(s.crashed for s in states)
+    assert model.crash_reason == ""
+
+
+def test_gear_down_flight_above_ground_does_not_crash():
+    model = _make()
+    model.reset(*ORIGIN, 2500.0, 90.0, 180.0, False)
+    states = _run_states(model, 15.0, ControlInputs(throttle=model.trim_throttle, gear_down=True))
+    assert not any(s.crashed for s in states)
+
+
+def test_reset_on_ground_is_level_and_at_gear_height():
+    ground_m = 700.0
+    model = _make(terrain=lambda x, y: ground_m)
+    model.reset(*ORIGIN, ground_m, 58.0, 0.0, True)
+    s = model._read_state()
+    assert abs(s.pitch_deg) < 1.0
+    assert abs(s.roll_deg) < 1.0
+    assert 1.0 < model.cg_height_m < 2.5
+    assert s.alt_msl_m == pytest.approx(ground_m + model.cg_height_m, abs=0.1)
+    assert abs(model._fdm["velocities/p-rad_sec"]) < 0.05
+    assert abs(model._fdm["velocities/q-rad_sec"]) < 0.05
+    assert abs(model._fdm["velocities/r-rad_sec"]) < 0.05
+
+
+def test_crash_freezes_aircraft_at_impact_point():
+    ground = {"v": 100.0}
+    model = _make(terrain=lambda x, y: ground["v"])
+    model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
+    ground["v"] = 3100.0
+    model._trigger_crash("test_impact")
+    first = model.step(1 / 60, ControlInputs())
+    later = model.step(2.0, ControlInputs())
+    assert first.crashed and later.crashed
+    assert later.alt_msl_m == pytest.approx(3100.0 + model.cg_height_m, abs=1e-6)
+    assert later.alt_msl_m == pytest.approx(first.alt_msl_m, abs=1e-9)
+    assert later.ias_kts == 0.0 and later.vs_fpm == 0.0
+    assert later.crash_reason == "test_impact"
+
+
+def test_terrain_strike_snaps_to_ground_and_stops():
+    ground = {"v": 100.0}
+    model = _make(terrain=lambda x, y: ground["v"])
+    model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
+    ground["v"] = 3100.0
+    s = _run(model, 2.0, ControlInputs(throttle=0.8, gear_down=False))
+    assert s.crashed
+    assert s.alt_msl_m >= 3100.0 - 1e-6
 
 
 def test_off_runway_roll_slower_than_runway():

@@ -91,3 +91,17 @@ def test_helpers():
     assert flight_path_angle_deg(0, 0) == 0
     assert flight_path_angle_deg(100, 100) == pytest.approx(90)
     assert flight_path_angle_deg(500, 100) == pytest.approx(90)
+
+
+def test_hud_is_screen_space_and_does_not_accumulate_nodes(base):
+    hud = Hud(base)
+    assert hud.root.get_parent() == base.aspect2d
+    hud.update(sample(pitch_deg=0.0), {})
+    baseline = len(hud.root.find_all_matches("**"))
+    for k in range(600):
+        hud.update(
+            sample(pitch_deg=-40.0 + (k % 80), heading_deg=(k * 7.0) % 360.0, roll_deg=(k % 40) - 20.0),
+            {"fps": 60},
+        )
+    assert len(hud.root.find_all_matches("**")) == baseline
+    assert hud.ladder_root.get_parent() == hud.root

@@ -7,6 +7,7 @@ pitch_deg`` are read, so any duck-typed object works in tests.
 from __future__ import annotations
 
 import math
+from typing import Callable, Optional
 
 from panda3d.core import MouseButton, NodePath, Point3, Vec3
 
@@ -27,6 +28,7 @@ ORBIT_MAX_M = 200.0
 ORBIT_SENSITIVITY = 160.0
 NEAR_CHASE_M = 1.0
 NEAR_COCKPIT_M = 0.15
+MIN_CAMERA_CLEARANCE_M = 2.0
 
 
 def smoothing_alpha(dt: float, tau: float) -> float:
@@ -46,10 +48,12 @@ class CameraRig:
     """Owns ``base.camera`` and positions it according to the active mode."""
 
     def __init__(self, base, aircraft_root: NodePath, mode: str = "chase",
-                 hide_canopy_in_cockpit: bool = False) -> None:
+                 hide_canopy_in_cockpit: bool = False,
+                 ground_fn: Optional[Callable[[float, float], float]] = None) -> None:
         self.base = base
         self.aircraft_root = aircraft_root
         self.hide_canopy_in_cockpit = hide_canopy_in_cockpit
+        self._ground_fn = ground_fn
         self.cam: NodePath = base.camera
         self._cockpit_mount = aircraft_root.attach_new_node("CockpitMount")
         self._cockpit_mount.set_pos(COCKPIT_EYE)
@@ -147,6 +151,15 @@ class CameraRig:
         self._chase_pitch = self._chase_pitch + (pitch_deg - self._chase_pitch) * alpha
         return self._chase_heading, self._chase_pitch
 
+    def _clear_ground(self, p: Point3) -> Point3:
+        """Lift a camera position that would sit below the terrain plus clearance."""
+        if self._ground_fn is None:
+            return p
+        floor = float(self._ground_fn(p.x, p.y)) + MIN_CAMERA_CLEARANCE_M
+        if p.z >= floor:
+            return p
+        return Point3(p.x, p.y, floor)
+
     def _update_chase(self, dt: float, pos: Point3, state) -> None:
         heading, pitch = self._smooth_attitude(dt, state.heading_deg, state.pitch_deg)
         fwd = forward_vector(heading, pitch * 0.5)
@@ -158,13 +171,13 @@ class CameraRig:
             a = smoothing_alpha(dt, CHASE_TAU_S)
             self._chase_pos = self._chase_pos + (desired - self._chase_pos) * a
         look_at = pos + forward_vector(heading, pitch) * CHASE_LOOK_AHEAD_M
-        self.cam.set_pos(self._chase_pos)
+        self.cam.set_pos(self._clear_ground(self._chase_pos))
         self.cam.look_at(look_at, Vec3(0, 0, 1))
 
     def _update_orbit(self, pos: Point3) -> None:
         h, p = math.radians(self._orbit_heading), math.radians(self._orbit_pitch)
         offset = Vec3(math.sin(h) * math.cos(p), math.cos(h) * math.cos(p), math.sin(p))
-        self.cam.set_pos(pos + offset * self._orbit_distance)
+        self.cam.set_pos(self._clear_ground(pos + offset * self._orbit_distance))
         self.cam.look_at(pos + Vec3(0, 0, 2.5), Vec3(0, 0, 1))
 
     @property

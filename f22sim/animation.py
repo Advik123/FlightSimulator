@@ -23,7 +23,6 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from panda3d.core import LQuaternionf, LVector3f, NodePath
 
-from f22sim.model import ProceduralGear, attach_procedural_gear
 from f22sim.types import AircraftState
 
 log = logging.getLogger(__name__)
@@ -31,6 +30,8 @@ log = logging.getLogger(__name__)
 SURFACE_RATE_DPS = 60.0
 GEAR_CYCLE_S = 5.0
 DOOR_PHASE = 0.1  # fraction of the gear cycle spent opening/closing doors
+GEAR_PARTS = ("Gear_Nose", "Gear_L", "Gear_R")
+GEAR_VISIBLE_ABOVE = 0.02  # gear legs are hidden once they are fully stowed
 
 MAX_STABILATOR_DEG = 25.0
 MAX_AILERON_DEG = 20.0
@@ -173,7 +174,6 @@ class SurfaceAnimator:
         self.missing: List[str] = []
         self._gear_extension = 1.0  # 1 = down & locked, 0 = up & doors closed
         self._gear_initialised = False
-        self._proc_gear: ProceduralGear = attach_procedural_gear(aircraft_root)
         for gn in self.nodes:
             if gn.name in _KINDS:
                 self._register(gn)
@@ -296,4 +296,19 @@ class SurfaceAnimator:
             else:
                 part.angle = _step(part.angle, tgt, SURFACE_RATE_DPS * dt)
             part.node.setQuat(self._rotated(part, part.angle))
-        self._proc_gear.update(self._gear_extension)
+        self._update_gear_visibility()
+
+    def _update_gear_visibility(self) -> None:
+        visible = self._gear_extension > GEAR_VISIBLE_ABOVE
+        for name in GEAR_PARTS:
+            part = self.parts.get(name)
+            if part is None:
+                continue
+            if visible:
+                part.node.show()
+            else:
+                part.node.hide()
+
+    def reset(self) -> None:
+        """Snap the gear and surfaces to the next state on the following ``apply`` call."""
+        self._gear_initialised = False

@@ -183,6 +183,8 @@ for _ in range(60):
     app.graphicsEngine.render_frame()
 s = app.state
 assert s.z_m > 0 and abs(s.x_m) < 1e5, s
+from panda3d.core import ConfigVariableString
+assert ConfigVariableString('window-title').get_value() == '{title}', ConfigVariableString('window-title').get_value()
 cg = getattr(app.flight, 'cg_height_m', 0.0)
 assert abs(app.aircraft.get_z() - (s.z_m - cg)) < 1e-3
 if not {on_runway}:
@@ -195,7 +197,48 @@ print('SMOKE_OK', round(s.z_m))
 @pytest.mark.parametrize("on_runway", [False, True])
 def test_app_smoke_offscreen(on_runway):
     out = subprocess.run(
-        [sys.executable, "-c", SMOKE.format(on_runway=on_runway)],
+        [sys.executable, "-c", SMOKE.format(on_runway=on_runway, title="F-16 Flight Simulator")],
         cwd=ROOT, capture_output=True, text=True, timeout=180,
     )
     assert "SMOKE_OK" in out.stdout, out.stdout[-800:] + out.stderr[-1500:]
+
+
+def test_window_title_follows_configured_model():
+    from f22sim.app import configured_model, window_title_for
+
+    assert window_title_for(configured_model({"flight": {"jsbsim_model": "f16"}})) == "F-16 Flight Simulator"
+    assert window_title_for(configured_model({"flight": {"jsbsim_model": "f22"}})) == "F-22 Raptor Flight Simulator"
+    assert configured_model({}) == "f16"
+
+
+def test_f22_gear_is_hidden_when_fully_up(panda_base):
+    from f22sim.animation import SurfaceAnimator
+    from f22sim.types import AircraftState
+
+    model = model_mod.load_aircraft(panda_base, ROOT / "F-22 Model" / "F22_Raptor_v3.glb")
+    gear = model.find("**/Gear_L")
+    anim = SurfaceAnimator(model, str(ROOT / "F-22 Model" / "F22_Raptor_v3.glb"))
+    anim.apply(AircraftState(gear_pos=1.0), 0.0)
+    assert not gear.is_hidden()
+    anim.reset()
+    anim.apply(AircraftState(gear_pos=0.0), 0.0)
+    assert gear.is_hidden()
+    model.remove_node()
+
+
+def test_f16_proxy_wheels_on_ground_and_gear_hides_when_up(panda_base):
+    from f22sim.f16_model import F16Proxy
+    from f22sim.types import AircraftState
+
+    proxy = F16Proxy(panda_base)
+    lo, hi = proxy.root.get_tight_bounds(proxy.root)
+    assert lo.z == pytest.approx(0.0, abs=0.01)
+    assert hi.y - lo.y == pytest.approx(14.8, abs=0.5)
+    _, canopy_hi = proxy.canopy.get_tight_bounds(proxy.root)
+    assert canopy_hi.z > 2.0
+    assert not proxy.canopy.is_empty()
+    proxy.apply(AircraftState(gear_pos=0.0), 0.0)
+    assert all(u.is_hidden() for u in proxy.root.find_all_matches("**/gear_unit"))
+    proxy.apply(AircraftState(gear_pos=1.0), 0.0)
+    assert all(not u.is_hidden() for u in proxy.root.find_all_matches("**/gear_unit"))
+    proxy.root.remove_node()

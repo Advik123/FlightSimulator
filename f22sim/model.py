@@ -26,12 +26,8 @@ CORRECTION_NAME = "F22_Correction"
 MODEL_DIR = Path(__file__).resolve().parent.parent / "F-22 Model"
 DEFAULT_GLB = "F22_Raptor_v3.glb"
 
-# Attach points in aircraft frame (nose +Y, wheels touch z=0 at full extension)
-PROC_GEAR_NOSE = (0.0, 5.05, 0.0)
-PROC_GEAR_MAIN_L = (-0.92, -1.85, 0.0)
-PROC_GEAR_MAIN_R = (0.92, -1.85, 0.0)
 WHEEL_RADIUS_M = 0.34
-STRUT_LENGTH_M = 1.18
+WHEEL_HALF_WIDTH_M = 0.09
 
 
 @dataclass(frozen=True)
@@ -144,30 +140,35 @@ def _cylinder_mesh(radius: float, length: float, segments: int = 12) -> GeomNode
     return node
 
 
-def _torus_wheel(radius: float, tube: float, segments: int = 16) -> GeomNode:
-    """Simple tire: short cylinder with its bottom face on z=0."""
+def _wheel_mesh(radius: float, half_width: float, segments: int = 18) -> GeomNode:
+    """Closed tyre with its axle along X; origin at the axle, tread bottom at z = -radius."""
     vdata = GeomVertexData("wheel", GeomVertexFormat.get_v3n3(), Geom.UH_static)
     vertex = GeomVertexWriter(vdata, "vertex")
     normal = GeomVertexWriter(vdata, "normal")
-    z0, z1 = 0.0, max(tube, 0.12)
+    tris = GeomTriangles(Geom.UH_static)
     idx = 0
     rings: list[list[int]] = []
-    for z in (z0, z1):
+    for x in (-half_width, half_width):
         rings.append([])
         for seg in range(segments):
             ang = seg / segments * math.tau
-            x, y = math.cos(ang) * radius, math.sin(ang) * radius
-            vertex.add_data3(x, y, z)
-            nx, ny = math.cos(ang), math.sin(ang)
-            normal.add_data3(nx, ny, 0.15)
+            c, s_ = math.cos(ang), math.sin(ang)
+            vertex.add_data3(x, c * radius, s_ * radius)
+            normal.add_data3(0.0, c, s_)
             rings[-1].append(idx)
             idx += 1
-    tris = GeomTriangles(Geom.UH_static)
     for seg in range(segments):
         a0, a1 = rings[0][seg], rings[0][(seg + 1) % segments]
         b0, b1 = rings[1][seg], rings[1][(seg + 1) % segments]
         tris.add_vertices(a0, b0, a1)
         tris.add_vertices(a1, b0, b1)
+    for x, ring in ((-half_width, rings[0]), (half_width, rings[1])):
+        centre = idx
+        vertex.add_data3(x, 0.0, 0.0)
+        normal.add_data3(math.copysign(1.0, x), 0.0, 0.0)
+        idx += 1
+        for seg in range(segments):
+            tris.add_vertices(centre, ring[(seg + 1) % segments], ring[seg])
     tris.close_primitive()
     geom = Geom(vdata)
     geom.add_primitive(tris)
@@ -176,47 +177,56 @@ def _torus_wheel(radius: float, tube: float, segments: int = 16) -> GeomNode:
     return node
 
 
-class ProceduralGear:
-    """High-contrast struts and wheels parented to the aircraft for chase views.
+GEAR_RETRACT_M = 0.6          # how far a unit rises into the airframe when retracted
+GEAR_HIDDEN_BELOW = 0.02      # gear extension at or below which the unit is hidden
+DEFAULT_GEAR_UNITS = (        # (right, forward, strut top) in metres, wheels on z = 0
+    (0.0, 5.05, 1.2),
+    (-0.92, -1.85, 1.2),
+    (0.92, -1.85, 1.2),
+)
 
-    GLB gear is animated separately; these meshes track the same extension
-    fraction so wheels sit on z=0 when gear is down.
+
+class ProceduralGear:
+    """Struts and tyres parented to the aircraft, one unit per gear contact.
+
+    Each unit sits on the ground plane (z = 0) when the gear is down, rises into the
+    airframe as the gear retracts, and is hidden once fully up.
     """
 
-    def __init__(self, aircraft_root: NodePath) -> None:
+    def __init__(self, aircraft_root: NodePath,
+                 units: "tuple[tuple[float, float, float], ...]" = DEFAULT_GEAR_UNITS,
+                 wheel_radius: float = WHEEL_RADIUS_M) -> None:
         self.root = aircraft_root.attach_new_node("ProceduralGear")
-        self._units: list[tuple[NodePath, NodePath]] = []
-        strut_color = (0.42, 0.44, 0.46, 1.0)
-        tire_color = (0.08, 0.08, 0.09, 1.0)
-        for attach in (PROC_GEAR_NOSE, PROC_GEAR_MAIN_L, PROC_GEAR_MAIN_R):
+        self._units: list[NodePath] = []
+        strut_color = (0.16, 0.17, 0.18, 1.0)
+        tire_color = (0.03, 0.03, 0.035, 1.0)
+        for x, y, top in units:
             unit = self.root.attach_new_node("gear_unit")
-            unit.set_pos(*attach)
-            strut_np = unit.attach_new_node(_cylinder_mesh(0.06, STRUT_LENGTH_M))
-            strut_np.set_color(*strut_color)
-            wheel_np = unit.attach_new_node(_torus_wheel(WHEEL_RADIUS_M, 0.18))
-            wheel_np.set_color(*tire_color)
-            wheel_np.set_z(STRUT_LENGTH_M - 0.04)
-            self._units.append((unit, strut_np))
+            unit.set_pos(x, y, 0.0)
+            strut = unit.attach_new_node(_cylinder_mesh(0.06, max(top, 0.1)))
+            strut.set_color(*strut_color)
+            axle = unit.attach_new_node("axle")
+            axle.set_z(wheel_radius)
+            tyre = axle.attach_new_node(_wheel_mesh(wheel_radius, WHEEL_HALF_WIDTH_M))
+            tyre.set_color(*tire_color)
+            self._units.append(unit)
         self.update(1.0)
 
     def update(self, gear_extension: float) -> None:
-        """``gear_extension`` 1 = down, 0 = up."""
+        """``gear_extension`` 1 = down and locked, 0 = up."""
         ext = max(0.0, min(1.0, float(gear_extension)))
-        tuck = 1.15
-        for unit, strut in self._units:
-            if ext <= 0.02:
+        for unit in self._units:
+            if ext <= GEAR_HIDDEN_BELOW:
                 unit.hide()
                 continue
             unit.show()
-            scale_z = ext
-            unit.set_scale(1.0, 1.0, scale_z)
-            unit.set_z(tuck * (1.0 - ext))
-            strut.set_scale(1.0, 1.0, 1.0 / max(scale_z, 1e-3))
+            unit.set_z((1.0 - ext) * GEAR_RETRACT_M)
 
 
-def attach_procedural_gear(aircraft_root: NodePath) -> ProceduralGear:
+def attach_procedural_gear(aircraft_root: NodePath,
+                           units: "tuple[tuple[float, float, float], ...]" = DEFAULT_GEAR_UNITS) -> ProceduralGear:
     """Build procedural landing gear on the aircraft root."""
-    return ProceduralGear(aircraft_root)
+    return ProceduralGear(aircraft_root, units)
 
 
 def load_aircraft(base, glb_path: str | Path | None = None) -> NodePath:

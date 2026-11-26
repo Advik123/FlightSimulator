@@ -26,6 +26,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MAX_DEM_CELLS = 4096  # per side, keeps the in-memory DEM below ~64 MB
 MAX_MESH_RES = 2048  # heightfield texture side (power of two)
 MIN_MESH_RES = 64
+# The runway pavement sits on the carved strip. Anything larger than a few
+# centimetres would bury the tyres and lower fuselage of an aircraft at rest.
+RUNWAY_LIFT_M = 0.03
+RUNWAY_DEPTH_OFFSET = 4
 
 
 # --------------------------------------------------------------------------- #
@@ -505,14 +509,13 @@ class Terrain:
         from .shaders.material import runway_texture
 
         rw = self._runway
-        lift_m = 0.55
         root = NodePath("runway")
         root.reparent_to(self.node)
-        root.set_pos(0.0, 0.0, self.elevation_at_origin + lift_m)
+        root.set_pos(0.0, 0.0, self.elevation_at_origin + RUNWAY_LIFT_M)
         root.set_h(-rw.heading_deg)
         root.set_light_off(1)
         root.set_shader_off(1)
-        root.set_two_sided(True)
+        root.set_two_sided(False)
         root.set_bin("fixed", 30)
 
         cm = CardMaker("runway-pavement")
@@ -521,7 +524,7 @@ class Terrain:
         card = root.attach_new_node(cm.generate())
         card.set_p(-90)
         card.set_depth_write(True, 1)
-        card.set_depth_offset(40)
+        card.set_depth_offset(RUNWAY_DEPTH_OFFSET)
         card.set_pos(0.0, 0.0, 0.0)
         stage = TextureStage("runway-albedo")
         card.set_texture(stage, runway_texture())

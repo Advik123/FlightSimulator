@@ -50,3 +50,4 @@ class AircraftState:
     sim_time_s: float = 0.0
     vs_fpm: float = 0.0          # vertical speed, ft/min (+ climb)
     crashed: bool = False
+    crash_reason: str = ""

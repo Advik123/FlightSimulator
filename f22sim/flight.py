@@ -15,6 +15,7 @@ Model selection (``model_name_used``):
 from __future__ import annotations
 
 import dataclasses
+import logging
 import math
 import os
 from typing import Any, Callable, Optional
@@ -46,6 +47,12 @@ F16_MAX_AILERON_RAD = 0.375
 GROUND_SETTLE_S = 0.5
 TRIM_ITERATIONS = 6
 TRIM_RUN_S = 3.0
+# A touchdown only counts after the aircraft has really left the ground; gear
+# bounce on the runway must not be scored as a landing.
+AIRBORNE_AGL_M = 1.0
+# CG may sit this far below its at-rest height before the gear is treated as buried.
+PENETRATION_TOL_M = 0.05
+IN_TO_M = 0.0254
 
 DIRT_ROLLING_FRICTION_MULT = 3.5
 DIRT_EXTRA_BRAKE = 0.12
@@ -123,6 +130,8 @@ FLIGHT_TUNING_DEFAULTS: dict[str, float] = {
 
 TerrainFn = Callable[[float, float], float]
 
+log = logging.getLogger("f22sim.flight")
+
 
 def _clamp(value: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, value))
@@ -166,7 +175,9 @@ class FlightModel:
         self._last_reset: Optional[tuple] = None
         self._trim_throttle = 0.25
         self._crashed = False
+        self._crash_reason = ""
         self._was_airborne = False
+        self._prev_wow = False
         self._runway = self._load_runway_config(config)
         self._tune = dict(FLIGHT_TUNING_DEFAULTS)
         for key, default in FLIGHT_TUNING_DEFAULTS.items():
@@ -323,7 +334,9 @@ class FlightModel:
         self._accumulator = 0.0
         self._sim_time = 0.0
         self._crashed = False
+        self._crash_reason = ""
         self._was_airborne = not on_ground
+        self._prev_wow = False
         self._last_reset = (lat, lon, alt_msl_m, heading_deg, speed_kts, on_ground)
         x, y = self._frame.to_local(lat, lon)
         terrain_m = self._terrain_at(x, y)
@@ -355,8 +368,14 @@ class FlightModel:
         f["ic/psi-true-deg"] = heading_deg
         f["ic/vc-kts"] = speed_kts
         f["ic/gamma-deg"] = 0.0
+        f["ic/phi-deg"] = 0.0
+        f["ic/p-rad_sec"] = 0.0
+        f["ic/q-rad_sec"] = 0.0
+        f["ic/r-rad_sec"] = 0.0
         if alpha_deg is not None:
             f["ic/alpha-deg"] = alpha_deg
+        else:
+            f["ic/theta-deg"] = 0.0
         gear = 1.0 if gear_down else 0.0
         f["gear/gear-cmd-norm"] = gear
         f["gear/gear-pos-norm"] = gear
@@ -365,6 +384,33 @@ class FlightModel:
         f["position/terrain-elevation-asl-ft"] = terrain_m / FT_TO_M
         f.run_ic()
         f["position/terrain-elevation-asl-ft"] = terrain_m / FT_TO_M
+
+    def gear_contacts_m(self) -> list[tuple[float, float, float]]:
+        """Landing-gear contact points as (right, forward, up) metres from the CG.
+
+        JSBSim body axes are x aft, y right, z up; the sim frame is right +X,
+        forward +Y, up +Z, so forward is the negated x offset.
+        """
+        if self._fdm is None:
+            return []
+        if self._get("inertia/cg-z-in") == 0.0:
+            self._apply_ic(0.0, 0.0, 100.0, 0.0, 0.0, 0.0, True)
+        cg_x = self._get("inertia/cg-x-in")
+        cg_y = self._get("inertia/cg-y-in")
+        cg_z = self._get("inertia/cg-z-in")
+        out: list[tuple[float, float, float]] = []
+        for i in range(int(self._get("gear/num-units"))):
+            try:
+                x = self._fdm[f"gear/unit[{i}]/x-position"]
+                y = self._fdm[f"gear/unit[{i}]/y-position"]
+                z = self._fdm[f"gear/unit[{i}]/z-position"]
+            except Exception:  # noqa: BLE001 - structure contacts may omit positions
+                continue
+            out.append(((y - cg_y) * IN_TO_M, -(x - cg_x) * IN_TO_M, (z - cg_z) * IN_TO_M))
+        return out
+
+    def _wow(self) -> bool:
+        return bool(self._get("gear/wow") > 0.5)
 
     def _min_gear_agl_ft(self) -> float:
         f = self._fdm
@@ -386,14 +432,17 @@ class FlightModel:
         self._apply_ic(lat, lon, start_alt, terrain_m, heading_deg, speed_kts, True)
         drop_m = self._min_gear_agl_ft() * FT_TO_M
         self._apply_ic(lat, lon, start_alt - drop_m, terrain_m, heading_deg, speed_kts, True)
-        self.cg_height_m = max(0.0, self._fdm["position/h-agl-ft"] * FT_TO_M)
-        self._ground_offset_m = self.cg_height_m
         f = self._fdm
         self._set_throttle(0.0)
         self._set_brakes(1.0)
         for _ in range(int(GROUND_SETTLE_S * self._rate_hz)):
             f.run()
         self._set_brakes(0.0)
+        # Measured after the gear has settled, so the visual origin is the contact plane at rest.
+        settled_cg_m = max(0.0, self._fdm["position/h-agl-ft"] * FT_TO_M)
+        self.cg_height_m = settled_cg_m
+        self._ground_offset_m = settled_cg_m
+        self._prev_wow = self._wow()
         self.trim_info = {"mode": "ground", "settled_s": GROUND_SETTLE_S}
 
     def _reset_airborne(
@@ -401,6 +450,8 @@ class FlightModel:
         heading_deg: float, speed_kts: float,
     ) -> None:
         """Trim the aircraft for steady level flight with its FCS active."""
+        contacts = self.gear_contacts_m()
+        self.cg_height_m = max(0.0, -min(c[2] for c in contacts)) if contacts else 0.0
         if self._profile.use_native_trim:
             if self._reset_airborne_native_trim(lat, lon, alt_m, terrain_m, heading_deg, speed_kts):
                 return
@@ -487,9 +538,11 @@ class FlightModel:
         """Advance the simulation by ``dt`` seconds of wall time and return state."""
         if self._last_reset is None:
             raise RuntimeError("FlightModel.step() called before reset()")
-        if controls.paused or not math.isfinite(dt) or dt <= 0.0:
-            return self._last_state
         if self._crashed:
+            if not self._last_state.crashed:
+                self._last_state = self._impact_state(self._last_state)
+            return self._last_state
+        if controls.paused or not math.isfinite(dt) or dt <= 0.0:
             return self._last_state
         dt = min(dt, MAX_FRAME_DT_S)
         self._apply_controls(controls)
@@ -592,49 +645,95 @@ class FlightModel:
         f["position/terrain-elevation-asl-ft"] = self._terrain_at(x, y) / FT_TO_M
 
     def _clamp_to_terrain(self) -> None:
-        """Keep the CG above ground only when gear is up (avoid snapping attitude on contact)."""
+        """Keep the aircraft reference plane above the ground.
+
+        Gear down: the CG may not drop below its at-rest height above the terrain
+        (buried gear is pushed back up; touching down faster than the touchdown
+        limit is a terrain strike). Gear up: the CG may not go under the terrain
+        at all, which is a belly strike.
+        """
+        self._clamped = False
         if self._crashed:
             return
         f = self._fdm
-        if f["gear/gear-pos-norm"] > 0.05 and f["gear/wow"] > 0.5:
-            self._clamped = False
-            return
         agl_m = f["position/h-agl-ft"] * FT_TO_M
-        min_agl = 0.35 * self._ground_offset_m if self._ground_offset_m else 0.35
-        self._clamped = agl_m < min_agl
-        if not self._clamped:
-            return
-        if f["velocities/vt-fps"] * FPS_TO_KTS > CRASH_TOUCHDOWN_IAS_KTS:
-            self._trigger_crash("terrain_strike")
-            return
         terrain_ft = f["position/terrain-elevation-asl-ft"]
-        f["position/h-sl-ft"] = terrain_ft + min_agl / FT_TO_M
+        if f["gear/gear-pos-norm"] >= 0.5:
+            rest_m = self.cg_height_m
+            if rest_m <= 0.0 or agl_m >= rest_m - PENETRATION_TOL_M:
+                return
+            self._clamped = True
+            if f["velocities/vt-fps"] * FPS_TO_KTS > CRASH_TOUCHDOWN_IAS_KTS:
+                self._trigger_crash("terrain_strike")
+                return
+            f["position/h-sl-ft"] = terrain_ft + rest_m / FT_TO_M
+            return
+        if agl_m >= 0.0:
+            return
+        self._clamped = True
+        self._trigger_crash("terrain_strike")
+        f["position/h-sl-ft"] = terrain_ft
 
-    def _trigger_crash(self, reason: str) -> None:
-        self._crashed = True
-        self._crash_reason = reason
-
-    def _evaluate_landing_crash(self, state: AircraftState) -> None:
+    def _trigger_crash(self, reason: str, state: AircraftState | None = None) -> None:
         if self._crashed:
             return
-        wow = bool(self._get("gear/wow") > 0.5) or state.on_ground
-        if state.alt_agl_m > 12.0:
+        self._crashed = True
+        self._crash_reason = reason
+        detail = ""
+        if state is not None:
+            detail = (f" at x={state.x_m:.1f} y={state.y_m:.1f} alt_msl={state.alt_msl_m:.1f} m"
+                      f" agl={state.alt_agl_m:.1f} m ias={state.ias_kts:.0f} kt"
+                      f" vs={state.vs_fpm:.0f} fpm pitch={state.pitch_deg:.1f} roll={state.roll_deg:.1f}")
+        log.warning("Crash (%s)%s", reason, detail)
+
+    def _evaluate_landing_crash(self, state: AircraftState) -> None:
+        """Score touchdowns only: the gear-contact flag rising after real airborne time."""
+        if self._crashed:
+            return
+        wow = self._wow()
+        touchdown = wow and not self._prev_wow
+        self._prev_wow = wow
+        if not wow and state.alt_agl_m > AIRBORNE_AGL_M:
             self._was_airborne = True
-        if wow and self._was_airborne:
-            sink_fpm = -state.vs_fpm
-            if sink_fpm > CRASH_SINK_FPM:
-                self._trigger_crash("excessive_sink_rate")
-            elif state.gear_pos < 0.5:
-                self._trigger_crash("gear_up_landing")
-            elif state.ias_kts > CRASH_TOUCHDOWN_IAS_KTS:
-                self._trigger_crash("overspeed_touchdown")
-            elif state.pitch_deg < -CRASH_NOSE_DOWN_DEG:
-                self._trigger_crash("nose_strike")
-            elif abs(state.roll_deg) > CRASH_MAX_ROLL_DEG:
-                self._trigger_crash("wingtip_strike")
-            elif abs(wrap_angle_deg(self._get("aero/alpha-deg"))) > CRASH_MAX_AOA_DEG and sink_fpm > 600:
-                self._trigger_crash("belly_strike")
-            self._was_airborne = False
+        if not touchdown or not self._was_airborne:
+            return
+        self._was_airborne = False
+        sink_fpm = -state.vs_fpm
+        if sink_fpm > CRASH_SINK_FPM:
+            self._trigger_crash("excessive_sink_rate", state)
+        elif state.gear_pos < 0.5:
+            self._trigger_crash("gear_up_landing", state)
+        elif state.ias_kts > CRASH_TOUCHDOWN_IAS_KTS:
+            self._trigger_crash("overspeed_touchdown", state)
+        elif state.pitch_deg < -CRASH_NOSE_DOWN_DEG:
+            self._trigger_crash("nose_strike", state)
+        elif abs(state.roll_deg) > CRASH_MAX_ROLL_DEG:
+            self._trigger_crash("wingtip_strike", state)
+        elif abs(wrap_angle_deg(self._get("aero/alpha-deg"))) > CRASH_MAX_AOA_DEG and sink_fpm > 600:
+            self._trigger_crash("belly_strike", state)
+
+    def _impact_state(self, state: AircraftState) -> AircraftState:
+        """Freeze the aircraft on the ground at its impact point with all motion removed."""
+        alt_m = self._terrain_at(state.x_m, state.y_m) + self.cg_height_m
+        return dataclasses.replace(
+            state,
+            alt_msl_m=alt_m,
+            z_m=alt_m,
+            alt_agl_m=0.0,
+            on_ground=True,
+            ias_kts=0.0,
+            tas_mps=0.0,
+            mach=0.0,
+            vs_mps=0.0,
+            vs_fpm=0.0,
+            g_load=1.0,
+            crashed=True,
+            crash_reason=self._crash_reason,
+        )
+
+    @property
+    def crash_reason(self) -> str:
+        return self._crash_reason
 
     @property
     def crashed(self) -> bool:
@@ -649,7 +748,7 @@ class FlightModel:
         x, y = self._frame.to_local(lat, lon)
         alt_m = g("position/h-sl-ft") * FT_TO_M
         agl_m = max(0.0, g("position/h-agl-ft") * FT_TO_M - self._ground_offset_m)
-        on_ground = bool(g("gear/wow") > 0.5) or agl_m < 0.3 or self._clamped
+        on_ground = self._wow() or self._clamped
         aoa_raw = g("aero/alpha-deg")
         aoa = self._display_aoa_deg(aoa_raw)
         elevator = _clamp(p.elevator_pos_sign * g("fcs/elevator-pos-norm"), -1.0, 1.0)
@@ -707,5 +806,5 @@ class FlightModel:
         )
         self._evaluate_landing_crash(state)
         if self._crashed:
-            state = dataclasses.replace(state, crashed=True)
+            state = self._impact_state(state)
         return state

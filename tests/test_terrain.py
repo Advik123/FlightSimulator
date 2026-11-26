@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from f22sim.geo import LocalFrame
+from f22sim.terrain import RUNWAY_LIFT_M
 from f22sim.terrain import Heightfield, Terrain, elevation_colors, load_heightfield
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -205,7 +206,7 @@ def test_runway_node_present_and_aligned(base, tilted_dem, frame):
     t = Terrain(base, cfg, frame)
     p_end = base.render.get_relative_point(t.runway_node, (0, 500, 0))
     assert p_end[0] == pytest.approx(500.0, abs=1e-3) and p_end[1] == pytest.approx(0.0, abs=1e-3)
-    assert p_end[2] == pytest.approx(t.elevation_at_origin + 0.55, abs=1e-2)
+    assert p_end[2] == pytest.approx(t.elevation_at_origin + RUNWAY_LIFT_M, abs=1e-2)
     t.node.remove_node()
 
 
@@ -265,3 +266,12 @@ def test_surface_splats_without_sidecar_and_drapes_imagery(base, tilted_dem, fra
         draped.node.remove_node()
     finally:
         side.unlink(missing_ok=True)
+
+
+def test_runway_card_is_one_sided_and_hugs_the_carved_strip(base, tilted_dem, frame):
+    cfg = _config(str(tilted_dem[0]))
+    t = Terrain(base, cfg, frame)
+    assert t.runway_node.get_two_sided() is False
+    assert t.runway_node.get_z(base.render) - t.elevation_at_origin == pytest.approx(RUNWAY_LIFT_M, abs=1e-3)
+    assert RUNWAY_LIFT_M <= 0.05
+

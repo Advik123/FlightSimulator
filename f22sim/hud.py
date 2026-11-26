@@ -53,6 +53,7 @@ class Hud:
         self.base = base
         self.root: NodePath = base.aspect2d.attachNewNode("hud")
         self._text_cache: dict[int, str] = {}
+        self._text_paths: dict[int, NodePath] = {}
         self._visible = True
 
         self._build_static()
@@ -98,6 +99,7 @@ class Hud:
         path = parent.attachNewNode(node)
         path.setScale(scale)
         path.setPos(*pos)
+        self._text_paths[id(node)] = path
         return node
 
     def _set(self, node: TextNode, text: str) -> None:
@@ -198,7 +200,8 @@ class Hud:
         self._attach(s, self._ladder_geom)
 
     def _label_path(self, node: TextNode) -> NodePath:
-        return NodePath.any_path(node)
+        """The scene-graph path that places this text node (never a detached copy)."""
+        return self._text_paths[id(node)]
 
     # ----------------------------------------------------------- heading tape
     def _rebuild_tape(self, heading_deg: float) -> None:
