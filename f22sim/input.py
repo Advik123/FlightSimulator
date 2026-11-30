@@ -12,6 +12,7 @@ Tab             afterburner toggle
 G               gear toggle
 B               wheel brakes (held)
 V               speedbrake toggle
+L               AoA limiter toggle (ON default; OFF = "AOA LIMIT OFF")
 P               pause toggle
 R               reset (one-shot)
 C               camera toggle (one-shot)
@@ -126,6 +127,7 @@ class InputManager:
         self._afterburner = False
         self._gear_down = True
         self._speedbrake_on = False
+        self._aoa_limit_off = False
         self._paused = False
         self._reset = False
         self._camera_toggle = False
@@ -146,6 +148,7 @@ class InputManager:
             ("tab", self.toggle_afterburner),
             ("g", self.toggle_gear),
             ("v", self.toggle_speedbrake),
+            ("l", self.toggle_aoa_limit),
             ("p", self.toggle_pause),
             ("r", self.request_reset),
             ("c", self.request_camera_toggle),
@@ -173,6 +176,10 @@ class InputManager:
     def toggle_speedbrake(self) -> None:
         """Toggle speedbrake."""
         self._speedbrake_on = not self._speedbrake_on
+
+    def toggle_aoa_limit(self) -> None:
+        """Toggle the AoA/G limiting off (F-22 "AOA LIMIT OFF") or back on (default)."""
+        self._aoa_limit_off = not self._aoa_limit_off
 
     def toggle_pause(self) -> None:
         """Toggle pause."""
@@ -492,4 +499,5 @@ class InputManager:
             pitch_trim=self._pitch_trim,
             paused=self._paused,
             reset=reset,
+            aoa_limit_off=self._aoa_limit_off,
         )

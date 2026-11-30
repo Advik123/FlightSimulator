@@ -1,7 +1,8 @@
 """Classic green fighter HUD drawn in ``aspect2d`` (resolution independent).
 
 ``info`` dict keys (all optional): ``fps``, ``model_name``, ``camera`` (mode string),
-``location`` (string), ``brakes`` (0..1), ``paused`` (bool), ``afterburner`` (bool).
+``location`` (string), ``brakes`` (0..1), ``paused`` (bool), ``afterburner`` (bool),
+``aoa_limit_off`` (bool, shows the "AOA LIMIT OFF" annunciator).
 """
 from __future__ import annotations
 
@@ -285,6 +286,8 @@ class Hud:
         flags = []
         if state.crashed:
             flags.append("CRASHED")
+        if info.get("aoa_limit_off"):
+            flags.append("AOA LIMIT OFF")
         if state.gear_pos > 0.5:
             flags.append("GEAR")
         if float(info.get("brakes", 0.0) or 0.0) > 0.05:

@@ -153,6 +153,7 @@ class KeyboardInput:
         self._ab = False
         self._gear = True
         self._speedbrake = 0.0
+        self._aoa_limit_off = False
         self._paused = False
         self._flags = {"camera": False, "hud": False, "quit": False, "reset": False}
         for key, flag in (("c", "camera"), ("h", "hud"), ("escape", "quit"), ("r", "reset")):
@@ -161,6 +162,7 @@ class KeyboardInput:
         base.accept("g", self._toggle_gear)
         base.accept("tab", self._toggle_ab)
         base.accept("v", self._toggle_speedbrake)
+        base.accept("l", self._toggle_aoa_limit)
 
     def set_throttle(self, value: float) -> None:
         self._throttle = _clamp(float(value), 0.0, 1.0)
@@ -179,6 +181,9 @@ class KeyboardInput:
 
     def _toggle_speedbrake(self) -> None:
         self._speedbrake = 0.0 if self._speedbrake else 1.0
+
+    def _toggle_aoa_limit(self) -> None:
+        self._aoa_limit_off = not self._aoa_limit_off
 
     def _down(self, button) -> bool:
         mw = getattr(self.base, "mouseWatcherNode", None)
@@ -210,4 +215,5 @@ class KeyboardInput:
             throttle=self._throttle, afterburner=self._ab, gear_down=self._gear,
             brakes=1.0 if self._key("b") else 0.0, speedbrake=self._speedbrake,
             paused=self._paused, reset=self._consume("reset"),
+            aoa_limit_off=self._aoa_limit_off,
         )

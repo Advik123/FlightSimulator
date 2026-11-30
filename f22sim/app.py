@@ -258,6 +258,7 @@ class SimApp(ShowBase):
                 "crashed": self.crashed,
                 "afterburner": controls.afterburner,
                 "pitch_trim": float(controls.pitch_trim),
+                "aoa_limit_off": controls.aoa_limit_off,
             }
             self.hud.update(self.state, self.hud_info)
 
