@@ -167,6 +167,7 @@ class FlightModel:
         self._trim_throttle = 0.25
         self._crashed = False
         self._was_airborne = False
+        self._aoa_limit_off = False
         self._runway = self._load_runway_config(config)
         self._tune = dict(FLIGHT_TUNING_DEFAULTS)
         for key, default in FLIGHT_TUNING_DEFAULTS.items():
@@ -227,11 +228,11 @@ class FlightModel:
         return _finite(self._get("velocities/h-dot-fps"), 0.0) * FPM_PER_FPS
 
     def _display_aoa_deg(self, aoa: float) -> float:
-        """Keep HUD AoA readable while tumbling."""
-        wrapped = wrap_angle_deg(aoa)
-        if abs(wrapped) > 90.0:
-            wrapped = math.copysign(180.0 - abs(wrapped), wrapped)
-        return _clamp(wrapped, -60.0, 60.0)
+        """JSBSim ``aero/alpha-deg`` for the HUD, wrapped to (-180, 180] but never clamped.
+
+        Post-stall values are the point of the AoA LIMIT OFF override, so they read true.
+        """
+        return wrap_angle_deg(aoa)
 
     def _get(self, name: str, default: float = 0.0) -> float:
         if name in self._missing:
@@ -360,7 +361,7 @@ class FlightModel:
         gear = 1.0 if gear_down else 0.0
         f["gear/gear-cmd-norm"] = gear
         f["gear/gear-pos-norm"] = gear
-        self._set("fcs/fbw-override", 0.0)
+        self._set("fcs/fbw-override", 1.0 if self._aoa_limit_off else 0.0)
         f["propulsion/set-running"] = -1
         f["position/terrain-elevation-asl-ft"] = terrain_m / FT_TO_M
         f.run_ic()
@@ -533,24 +534,29 @@ class FlightModel:
             scale = min(hi, scale * t["slow_ias_boost_factor"])
         return scale
 
-    def _shape_pitch_command(self, pitch: float, ias_kts: float) -> float:
-        """Limit nose-up authority with speed, G, AoA, and extreme pitch attitude."""
+    def _shape_pitch_command(self, pitch: float, ias_kts: float, limit_aoa_g: bool = True) -> float:
+        """Scale nose-up authority by IAS, then by the G, AoA and pitch-attitude limits.
+
+        ``limit_aoa_g=False`` (F-22 AOA LIMIT OFF) skips the G and AoA limits here; the
+        pitch-attitude limit always applies.
+        """
         p = _clamp(pitch, -1.0, 1.0)
         scale = self._ias_authority_scale(ias_kts, "pitch")
         p *= scale
         if p <= 0.0:
             return p
         t = self._tune
-        g = _finite(self._get("accelerations/Nz", 1.0), 1.0)
-        if g > t["g_limit_soft_g"]:
-            span = max(0.5, t["max_commanded_g"] - t["g_limit_soft_g"])
-            p *= _clamp((t["max_commanded_g"] - g) / span, 0.0, 1.0)
-        aoa = self._get("aero/alpha-deg")
-        if abs(wrap_angle_deg(aoa)) > 45.0:
-            return _clamp(p * 0.15, -1.0, 1.0)
-        if aoa > t["aoa_limit_soft_deg"]:
-            span = max(2.0, t["max_pitch_up_aoa_deg"] - t["aoa_limit_soft_deg"])
-            p *= _clamp((t["max_pitch_up_aoa_deg"] - aoa) / span, 0.0, 1.0)
+        if limit_aoa_g:
+            g = _finite(self._get("accelerations/Nz", 1.0), 1.0)
+            if g > t["g_limit_soft_g"]:
+                span = max(0.5, t["max_commanded_g"] - t["g_limit_soft_g"])
+                p *= _clamp((t["max_commanded_g"] - g) / span, 0.0, 1.0)
+            aoa = self._get("aero/alpha-deg")
+            if abs(wrap_angle_deg(aoa)) > 45.0:
+                return _clamp(p * 0.15, -1.0, 1.0)
+            if aoa > t["aoa_limit_soft_deg"]:
+                span = max(2.0, t["max_pitch_up_aoa_deg"] - t["aoa_limit_soft_deg"])
+                p *= _clamp((t["max_pitch_up_aoa_deg"] - aoa) / span, 0.0, 1.0)
         theta = self._get("attitude/theta-deg")
         if theta > t["high_pitch_attitude_soft_deg"]:
             span = max(5.0, t["high_pitch_attitude_hard_deg"] - t["high_pitch_attitude_soft_deg"])
@@ -567,7 +573,11 @@ class FlightModel:
         yaw = _clamp(c.yaw, -1.0, 1.0)
         brakes = _clamp(c.brakes, 0.0, 1.0)
         ias = max(0.0, _finite(self._get("velocities/vc-kts"), self._last_state.ias_kts))
-        pitch_cmd = self._shape_pitch_command(_clamp(c.pitch, -1.0, 1.0), ias)
+        self._aoa_limit_off = bool(c.aoa_limit_off)
+        self._set("fcs/fbw-override", 1.0 if self._aoa_limit_off else 0.0)
+        pitch_cmd = self._shape_pitch_command(
+            _clamp(c.pitch, -1.0, 1.0), ias, limit_aoa_g=not self._aoa_limit_off
+        )
         roll_cmd = self._shape_roll_command(_clamp(c.roll, -1.0, 1.0), ias)
         self._set("fcs/elevator-cmd-norm", -pitch_cmd)
         self._set("fcs/aileron-cmd-norm", roll_cmd)

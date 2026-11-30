@@ -15,6 +15,7 @@ class ControlInputs:
     pitch_trim: float = 0.0   # -1..1, added to pitch stick (nose-up positive)
     paused: bool = False
     reset: bool = False     # one-shot
+    aoa_limit_off: bool = False  # held; True bypasses the AoA/G limiting ("AOA LIMIT OFF")
 
 
 @dataclass
