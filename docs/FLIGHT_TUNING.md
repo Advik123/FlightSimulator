@@ -70,6 +70,40 @@ Speed-dependent scaling runs in `FlightModel._apply_controls` before elevator/ai
 | `high_pitch_attitude_soft_deg` | 55 | Start pitch-attitude limiting |
 | `high_pitch_attitude_hard_deg` | 78 | Pitch attitude where nose-up fades out |
 
+## AoA limiter override (`L`)
+
+The F-22 flies the JSBSim F-16 flight model, whose FCS limits angle of attack (about 25 deg
+with the JSBSim FCS alone). `L` toggles that limiting off at runtime. The default is **on**
+(limited). The HUD shows `AOA LIMIT OFF` while it is off. The override persists across `R`
+resets, like the gear and afterburner toggles.
+
+When the override is **off** (`ControlInputs.aoa_limit_off = True`):
+
+| Layer | What is bypassed |
+|-------|------------------|
+| JSBSim F-16 FCS | `fcs/fbw-override = 1` (set each step, and before trim on reset). The pitch scheduler then skips `alpha-limiter-norm` (nose-down command from alpha), the alpha elevator taper (`elevator-scheduler`), and the G-load PID. |
+| Our pitch shaping (`FlightModel._shape_pitch_command`) | The AoA soft fade (`aoa_limit_soft_deg` / `max_pitch_up_aoa_deg`), the `\|AoA\| > 45` cut, and the G soft fade (`g_limit_soft_g` / `max_commanded_g`). |
+
+Still active with the override off:
+
+- The IAS authority scale (`ias_authority_*`, `pitch_authority_*`, slow-IAS boost).
+- The pitch-attitude fade (`high_pitch_attitude_soft_deg` / `high_pitch_attitude_hard_deg`).
+- The F-16 FCS nose-down clip (`elevator-cmd-limiter`, 44% nose-down).
+- Crash detection, unchanged.
+
+Side effect: `fcs/fbw-override` is a single JSBSim switch. It also routes roll through the
+direct aileron command (`roll-rate-command-switch`), so roll is no longer the FBW rate
+command while the override is on. Measured with the override on and off, starting airborne
+at 3000 m, full roll stick for 1 s: 47.5 vs 45.8 deg at 250 kt, and 81.0 vs 80.6 deg at
+400 kt. With the stick released, roll drift over 10 s is the same in both (about 0.1 deg).
+
+The legacy bundled F-22 FCS (`jsbsim_model = "f22"`) has no `fcs/fbw-override` property,
+so with it only our pitch shaping is bypassed.
+
+The HUD `AOA` readout shows JSBSim `aero/alpha-deg`, wrapped to (-180, 180] and not clamped,
+so post-stall values read true. With the override off, the nose can pitch past vertical
+(AoA above 90 deg).
+
 ## Implementation notes
 
 - **Types:** `ControlInputs.pitch_trim` reports trim position for HUD/diagnostics; trim is already merged into `pitch` in `InputManager.poll`.

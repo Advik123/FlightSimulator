@@ -372,3 +372,69 @@ def test_airborne_over_flat_ground_never_crashes():
     assert not model.crashed
     assert s.alt_agl_m > 500.0
     assert abs(s.alt_msl_m - 1500.0) < 300.0
+
+
+AOA_PULL_SPEED_KTS = 250.0
+AOA_PULL_S = 15.0
+
+
+def _peak_aoa_full_aft_pull(aoa_limit_off: bool) -> float:
+    model = _make()
+    model.reset(*ORIGIN, 3000.0, 90.0, AOA_PULL_SPEED_KTS, False)
+    ctl = ControlInputs(throttle=model.trim_throttle, gear_down=False, pitch=1.0,
+                        aoa_limit_off=aoa_limit_off)
+    peak = -math.inf
+    for _ in range(int(AOA_PULL_S * 60)):
+        peak = max(peak, model.step(1 / 60, ctl).aoa_deg)
+    return peak
+
+
+def test_aoa_limiter_on_by_default_holds_full_pull_below_25_deg():
+    assert _peak_aoa_full_aft_pull(aoa_limit_off=False) < 25.0
+
+
+def test_aoa_limit_off_full_pull_exceeds_25_deg():
+    assert _peak_aoa_full_aft_pull(aoa_limit_off=True) > 25.0
+
+
+def test_aoa_limit_off_drives_fcs_fbw_override():
+    model = _make()
+    model.reset(*ORIGIN, 3000.0, 90.0, 250.0, False)
+    assert model._fdm["fcs/fbw-override"] == 0.0
+    model.step(1 / 60, ControlInputs(throttle=model.trim_throttle, gear_down=False, aoa_limit_off=True))
+    assert model._fdm["fcs/fbw-override"] == 1.0
+    model.step(1 / 60, ControlInputs(throttle=model.trim_throttle, gear_down=False))
+    assert model._fdm["fcs/fbw-override"] == 0.0
+
+
+def test_aoa_limit_off_persists_across_reset():
+    model = _make()
+    model.reset(*ORIGIN, 3000.0, 90.0, 250.0, False)
+    model.step(1 / 60, ControlInputs(throttle=model.trim_throttle, gear_down=False, aoa_limit_off=True))
+    s = model.reset(*ORIGIN, 3000.0, 90.0, 250.0, False)
+    assert model._fdm["fcs/fbw-override"] == 1.0
+    assert _finite_state(s) and not s.on_ground and not s.crashed
+    s = _run(model, 3.0, ControlInputs(throttle=model.trim_throttle, gear_down=False, aoa_limit_off=True))
+    assert _finite_state(s) and not s.crashed
+
+
+def test_aoa_limit_off_skips_aoa_and_g_shaping_but_keeps_attitude_limit(monkeypatch):
+    model = _make()
+    model.reset(*ORIGIN, 3000.0, 90.0, 250.0, False)
+    real_get = model._get
+    scale = model._ias_authority_scale(250.0, "pitch")
+
+    def with_props(props):
+        monkeypatch.setattr(model, "_get", lambda name, default=0.0: props.get(name, real_get(name, default)))
+
+    with_props({"aero/alpha-deg": 20.0, "accelerations/Nz": 1.0, "attitude/theta-deg": 10.0})
+    assert model._shape_pitch_command(1.0, 250.0, limit_aoa_g=True) == pytest.approx(scale * (22.0 - 20.0) / 6.0)
+    assert model._shape_pitch_command(1.0, 250.0, limit_aoa_g=False) == pytest.approx(scale)
+
+    with_props({"aero/alpha-deg": 0.0, "accelerations/Nz": 8.0, "attitude/theta-deg": 10.0})
+    assert model._shape_pitch_command(1.0, 250.0, limit_aoa_g=True) == pytest.approx(scale * (9.0 - 8.0) / 2.5)
+    assert model._shape_pitch_command(1.0, 250.0, limit_aoa_g=False) == pytest.approx(scale)
+
+    with_props({"aero/alpha-deg": 0.0, "accelerations/Nz": 1.0, "attitude/theta-deg": 70.0})
+    attitude_only = (78.0 - 70.0) / (78.0 - 55.0)
+    assert model._shape_pitch_command(1.0, 250.0, limit_aoa_g=False) == pytest.approx(scale * attitude_only)

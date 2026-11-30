@@ -91,3 +91,21 @@ def test_helpers():
     assert flight_path_angle_deg(0, 0) == 0
     assert flight_path_angle_deg(100, 100) == pytest.approx(90)
     assert flight_path_angle_deg(500, 100) == pytest.approx(90)
+
+
+def test_aoa_readout_shows_true_alpha(base):
+    hud = Hud(base)
+    hud.update(sample(aoa_deg=25.3), {})
+    assert hud.aoa.getText() == "AOA 25.3"
+    hud.update(sample(aoa_deg=-3.4), {})
+    assert hud.aoa.getText() == "AOA -3.4"
+    hud.update(sample(aoa_deg=100.8), {})
+    assert hud.aoa.getText() == "AOA 100.8"
+
+
+def test_aoa_limit_off_annunciator(base):
+    hud = Hud(base)
+    hud.update(sample(gear_pos=1.0), {"aoa_limit_off": True})
+    assert hud.annun.getText() == "AOA LIMIT OFF  GEAR"
+    hud.update(sample(gear_pos=1.0), {"aoa_limit_off": False})
+    assert hud.annun.getText() == "GEAR"

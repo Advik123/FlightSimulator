@@ -48,6 +48,7 @@ model, set `jsbsim_model = "f22"` under `[flight]` in `config.toml`.
 | G | Gear up/down |
 | B | Brakes (hold) |
 | V | Speedbrake |
+| L | AoA limiter on/off (default on; off shows `AOA LIMIT OFF`, see [FLIGHT_TUNING](docs/FLIGHT_TUNING.md#aoa-limiter-override-l)) |
 | P | Pause |
 | R | Reset to start |
 | C | Cycle camera (chase / cockpit / orbit) |

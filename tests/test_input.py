@@ -219,3 +219,23 @@ def test_set_throttle_clamps():
     assert m._throttle == 0.0
     m.set_throttle(0.4)
     assert m._throttle == 0.4
+
+
+def test_aoa_limit_toggle_default_on_and_latched():
+    mgr = make()
+    assert "l" in mgr.base.events
+    assert mgr.poll(0.1).aoa_limit_off is False
+    mgr.base.events["l"]()
+    assert mgr.poll(0.1).aoa_limit_off is True
+    assert mgr.poll(0.1).aoa_limit_off is True
+    mgr.base.events["l"]()
+    assert mgr.poll(0.1).aoa_limit_off is False
+
+
+def test_aoa_limit_toggle_survives_reset_request():
+    mgr = make()
+    mgr.base.events["l"]()
+    mgr.base.events["r"]()
+    out = mgr.poll(0.1)
+    assert out.reset and out.aoa_limit_off
+    assert mgr.poll(0.1).aoa_limit_off is True
