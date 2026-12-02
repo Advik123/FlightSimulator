@@ -162,6 +162,27 @@ class InputManager:
         """Set the throttle lever position (clamped to 0..1)."""
         self._throttle = clamp(float(value), 0.0, 1.0)
 
+    def reset_controls(self) -> None:
+        """Return every control to its fresh-startup value (called on Reset).
+
+        Pending one-shot requests other than quit are dropped and held-key
+        smoothing restarts from neutral.
+        """
+        self._pitch_raw = self._roll_raw = self._yaw_raw = 0.0
+        self._pitch_hold_s = self._roll_hold_s = self._yaw_hold_s = 0.0
+        self._throttle = 0.0
+        self._brakes = 0.0
+        self._speedbrake = 0.0
+        self._pitch_trim = 0.0
+        self._afterburner = False
+        self._gear_down = True
+        self._speedbrake_on = False
+        self._paused = False
+        self._reset = False
+        self._camera_toggle = False
+        self._hud_toggle = False
+        self._prev_buttons.clear()
+
     def toggle_afterburner(self) -> None:
         """Toggle afterburner."""
         self._afterburner = not self._afterburner
