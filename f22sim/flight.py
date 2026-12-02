@@ -30,6 +30,8 @@ FPS_TO_KTS = 1.0 / 1.68781
 FPM_PER_FPS = 60.0
 STATIONARY_GS_KTS = 3.0
 DISPLAY_MACH_VT_KTS = 25.0
+GEAR_UP_POS = 0.05
+WOW_MAX_AGL_M = 3.0
 CRASH_SINK_FPM = 1500.0
 CRASH_TOUCHDOWN_IAS_KTS = 220.0
 CRASH_NOSE_DOWN_DEG = 14.0
@@ -166,6 +168,7 @@ class FlightModel:
         self._last_reset: Optional[tuple] = None
         self._trim_throttle = 0.25
         self._crashed = False
+        self._crash_reason = ""
         self._was_airborne = False
         self._runway = self._load_runway_config(config)
         self._tune = dict(FLIGHT_TUNING_DEFAULTS)
@@ -197,6 +200,21 @@ class FlightModel:
             abs(along) <= 0.5 * rw["length_m"]
             and abs(across) <= 0.5 * rw["width_m"]
         )
+
+    def _weight_on_wheels(self, agl_m: float) -> bool:
+        """True while the landing gear is really carrying the aircraft.
+
+        JSBSim only refreshes ``gear/wow`` while the gear is extended; with the
+        gear retracted it keeps whatever value it had last. A jet that retracted
+        its gear on the ground would therefore report weight-on-wheels for the
+        whole flight. Trust the flag only with the gear extended and the CG
+        within reach of the ground.
+        """
+        if self._get("gear/gear-pos-norm", 1.0) <= GEAR_UP_POS:
+            return False
+        if agl_m > WOW_MAX_AGL_M:
+            return False
+        return self._get("gear/wow") > 0.5
 
     def _groundspeed_kts(self) -> float:
         vg = max(0.0, self._get("velocities/vg-fps"))
@@ -323,6 +341,8 @@ class FlightModel:
         self._accumulator = 0.0
         self._sim_time = 0.0
         self._crashed = False
+        self._crash_reason = ""
+        self._clamped = False
         self._was_airborne = not on_ground
         self._last_reset = (lat, lon, alt_msl_m, heading_deg, speed_kts, on_ground)
         x, y = self._frame.to_local(lat, lon)
@@ -575,7 +595,7 @@ class FlightModel:
         self._set("fcs/steer-cmd-norm", yaw)
         self._set_throttle(cmd)
         brake_cmd = brakes
-        if bool(self._get("gear/wow") > 0.5):
+        if self._weight_on_wheels(self._last_state.alt_agl_m):
             lat, lon = self._fdm["position/lat-geod-deg"], self._fdm["position/long-gc-deg"]
             x, y = self._frame.to_local(lat, lon)
             if not self._on_runway_surface(x, y):
@@ -596,10 +616,10 @@ class FlightModel:
         if self._crashed:
             return
         f = self._fdm
-        if f["gear/gear-pos-norm"] > 0.05 and f["gear/wow"] > 0.5:
+        agl_m = f["position/h-agl-ft"] * FT_TO_M
+        if self._weight_on_wheels(agl_m - self._ground_offset_m):
             self._clamped = False
             return
-        agl_m = f["position/h-agl-ft"] * FT_TO_M
         min_agl = 0.35 * self._ground_offset_m if self._ground_offset_m else 0.35
         self._clamped = agl_m < min_agl
         if not self._clamped:
@@ -617,7 +637,7 @@ class FlightModel:
     def _evaluate_landing_crash(self, state: AircraftState) -> None:
         if self._crashed:
             return
-        wow = bool(self._get("gear/wow") > 0.5) or state.on_ground
+        wow = self._weight_on_wheels(state.alt_agl_m) or state.on_ground
         if state.alt_agl_m > 12.0:
             self._was_airborne = True
         if wow and self._was_airborne:
@@ -649,7 +669,7 @@ class FlightModel:
         x, y = self._frame.to_local(lat, lon)
         alt_m = g("position/h-sl-ft") * FT_TO_M
         agl_m = max(0.0, g("position/h-agl-ft") * FT_TO_M - self._ground_offset_m)
-        on_ground = bool(g("gear/wow") > 0.5) or agl_m < 0.3 or self._clamped
+        on_ground = self._weight_on_wheels(agl_m) or agl_m < 0.3 or self._clamped
         aoa_raw = g("aero/alpha-deg")
         aoa = self._display_aoa_deg(aoa_raw)
         elevator = _clamp(p.elevator_pos_sign * g("fcs/elevator-pos-norm"), -1.0, 1.0)

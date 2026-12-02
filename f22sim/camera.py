@@ -86,6 +86,13 @@ class CameraRig:
             if not self._canopy.is_empty():
                 self._canopy.show()
 
+    def reset(self, mode: str = "chase") -> None:
+        """Restore the startup mode and orbit view, and re-snap to the aircraft."""
+        self._orbit_heading = 150.0
+        self._orbit_pitch = 15.0
+        self._orbit_distance = 45.0
+        self.set_mode(mode)
+
     def cycle_mode(self) -> str:
         """Advance to the next mode and return its name."""
         nxt = MODES[(MODES.index(self.mode) + 1) % len(MODES)]

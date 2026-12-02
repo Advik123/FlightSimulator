@@ -7,7 +7,6 @@ built through ``create_terrain`` and is not optional.
 """
 from __future__ import annotations
 
-import dataclasses
 import logging
 from typing import Any, Callable
 
@@ -25,6 +24,7 @@ from f22sim.camera import CameraRig
 from f22sim.config import load_config
 from f22sim.model import load_aircraft
 from f22sim.terrain import create_terrain
+from f22sim.types import ControlInputs
 
 log = logging.getLogger("f22sim.app")
 
@@ -187,11 +187,23 @@ class SimApp(ShowBase):
             p["lat"], p["lon"], p["alt_msl_m"], p["heading_deg"], p["speed_kts"], p["on_ground"]
         )
         self.crashed = bool(getattr(self.state, "crashed", False))
+        self.paused = False
         self._accumulator = 0.0
         self.aircraft.show()
+        reset_controls = getattr(self.input, "reset_controls", None)
+        if reset_controls is not None:
+            reset_controls()
         self._sync_input_throttle(p["on_ground"])
-        self.camera_rig.set_mode(self.camera_rig.mode)
+        if self.animator is not None:
+            self.animator.reset()
+        camera_reset = getattr(self.camera_rig, "reset", None)
+        if camera_reset is not None:
+            camera_reset()
+        if self.hud is not None and not self.hud.visible:
+            self.hud.set_visible(True)
         self._pose_aircraft()
+        if self.animator is not None:
+            self.animator.apply(self.state, 0.0)
 
     def _sync_input_throttle(self, on_ground: bool) -> None:
         """Start the throttle at the flight model's trim value so neutral controls hold level flight."""
@@ -222,7 +234,7 @@ class SimApp(ShowBase):
 
         if controls.reset:
             self._reset_flight()
-            controls = dataclasses.replace(controls, reset=False)
+            controls = ControlInputs()
         crashed = bool(getattr(self.state, "crashed", False) or getattr(self.flight, "crashed", False))
         self.crashed = crashed
         if crashed:

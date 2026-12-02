@@ -178,6 +178,11 @@ class SurfaceAnimator:
             if gn.name in _KINDS:
                 self._register(gn)
 
+    def reset(self) -> None:
+        """Forget all motion history: the next ``apply`` snaps surfaces and gear to the state."""
+        self._gear_initialised = False
+        self._gear_extension = 1.0
+
     def _find(self, gn: GltfNode) -> Optional[NodePath]:
         """Resolve a glTF node in the Panda tree using its parent chain."""
         segs = list(gn.parents) + [gn.name]

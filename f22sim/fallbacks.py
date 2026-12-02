@@ -165,6 +165,14 @@ class KeyboardInput:
     def set_throttle(self, value: float) -> None:
         self._throttle = _clamp(float(value), 0.0, 1.0)
 
+    def reset_controls(self) -> None:
+        """Return every control to its fresh-startup value."""
+        self._throttle = 0.0
+        self._ab = False
+        self._gear = True
+        self._speedbrake = 0.0
+        self._paused = False
+
     def _set_flag(self, name: str) -> None:
         self._flags[name] = True
 
