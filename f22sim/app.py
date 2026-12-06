@@ -270,6 +270,7 @@ class SimApp(ShowBase):
                 "crashed": self.crashed,
                 "afterburner": controls.afterburner,
                 "pitch_trim": float(controls.pitch_trim),
+                "autotrim": getattr(self.flight, "autotrim_status", "OFF"),
             }
             self.hud.update(self.state, self.hud_info)
 

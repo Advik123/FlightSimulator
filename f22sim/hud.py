@@ -280,7 +280,8 @@ class Hud:
         pct = max(0.0, min(1.0, state.throttle_pos)) * 100.0
         self._set(self.thr, f"THR {pct:3.0f}%" + ("  AB" if ab else ""))
         pt = float(info.get("pitch_trim", 0.0) or 0.0)
-        self._set(self.trim, f"TRIM {pt:+.2f}")
+        auto = str(info.get("autotrim", "") or "")
+        self._set(self.trim, f"TRIM {pt:+.2f}" + (f"  A/T {auto}" if auto else ""))
 
         flags = []
         if state.crashed:

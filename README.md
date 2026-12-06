@@ -42,6 +42,7 @@ model, set `jsbsim_model = "f22"` under `[flight]` in `config.toml`.
 | A / D | Roll left / right |
 | Q / E | Yaw left / right |
 | [ / ] or Home / End | Pitch trim down / up |
+| T | Toggle 1-G pitch autotrim (default on) |
 | Shift / + | Throttle up |
 | Ctrl / - | Throttle down |
 | Tab | Afterburner |

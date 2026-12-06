@@ -5,7 +5,8 @@ Controls (keyboard)
 W/S or Up/Down  pitch (W/Up = nose down / stick forward, S/Down = nose up / stick back)
 A/D or Left/Right  roll left/right
 Q/E             yaw left/right
-[ / ] or Home/End  pitch trim down / up
+[ / ] or Home/End  pitch trim down / up (a 1-G bias while autotrim is on)
+T               1-G autotrim toggle
 Shift / +       throttle up (held, ramps)
 Ctrl / -        throttle down (held, ramps)
 Tab             afterburner toggle
@@ -95,6 +96,8 @@ class InputManager:
         inp = cfg.get("input", {}) or {}
         self._use_joystick = bool(inp.get("joystick", True))
         self._mouse_flight = bool(inp.get("mouse_flight", False))
+        self._autotrim_default = bool((cfg.get("flight", {}) or {}).get("autotrim", True))
+        self._autotrim = self._autotrim_default
         self._tune = dict(DEFAULTS)
         for key in DEFAULTS:
             if key in inp:
@@ -150,6 +153,7 @@ class InputManager:
             ("r", self.request_reset),
             ("c", self.request_camera_toggle),
             ("h", self.request_hud_toggle),
+            ("t", self.toggle_autotrim),
             ("escape", self.request_quit),
         ):
             accept(key, handler)
@@ -174,6 +178,7 @@ class InputManager:
         self._brakes = 0.0
         self._speedbrake = 0.0
         self._pitch_trim = 0.0
+        self._autotrim = self._autotrim_default
         self._afterburner = False
         self._gear_down = True
         self._speedbrake_on = False
@@ -182,6 +187,10 @@ class InputManager:
         self._camera_toggle = False
         self._hud_toggle = False
         self._prev_buttons.clear()
+
+    def toggle_autotrim(self) -> None:
+        """Toggle the F-22 1-G pitch autotrim."""
+        self._autotrim = not self._autotrim
 
     def toggle_afterburner(self) -> None:
         """Toggle afterburner."""
@@ -511,6 +520,7 @@ class InputManager:
             brakes=clamp(self._brakes, 0.0, 1.0),
             speedbrake=clamp(self._speedbrake, 0.0, 1.0),
             pitch_trim=self._pitch_trim,
+            autotrim=self._autotrim,
             paused=self._paused,
             reset=reset,
         )

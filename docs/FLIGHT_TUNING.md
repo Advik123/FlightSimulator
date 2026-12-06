@@ -98,3 +98,47 @@ max_commanded_g = 9.0
 
 - Optional: show pitch trim on HUD from `controls.pitch_trim`.
 - Optional: add trim hints to on-screen help (`[` `]` / Home / End).
+
+## F-22 1-G pitch autotrim
+
+With the pitch stick centred the flight control law holds **1 G of path-normal load factor**, so the
+jet keeps its flight path as speed, altitude and Mach change (no fixed-trim nose drift) without the
+pilot trimming. Code: `f22sim/autotrim.py` (controller) and `FlightModel` in `f22sim/flight.py` (wiring).
+
+Control law (runs once per `step()`):
+
+```
+n_meas  = Nz*cos(alpha) + Nx*sin(alpha) - bias        # path-normal G; bias tracks cos(gamma)+V*gamma_dot/g
+e       = n_cmd - n_meas,  n_cmd = 1 + g_per_trim * manual_trim
+I      += Ki * (ref_kts / TAS) * authority(IAS) * e * dt     # gated, clamped
+trim_up = I + lowpass(Kp*e*authority - Kq*q)                 # Kq: pitch-rate damping
+fcs/pitch-trim-cmd-norm = -trim_up                           # JSBSim elevator cmd is negative = nose up
+```
+
+The pilot stick still goes through the normal command path (`fcs/elevator-cmd-norm`) on top of the trim,
+so authority is unchanged. The integrator **holds** while the stick is deflected (> `autotrim_stick_deadband`),
+when AoA is above `aoa_limit_soft_deg` (limiter active), above 80 deg bank/pitch, and below `autotrim_min_ias_kts`
+(fades in to full rate at `autotrim_full_ias_kts`). On the ground it bleeds to zero. It is seeded from
+JSBSim's solved trim on every Reset (`FlightModel.reset`; `InputManager.reset_controls` restores the toggle).
+Anti-windup: output clamped to `autotrim_trim_min/max` and the integrator stops integrating into a limit.
+
+**Manual trim** (`[` `]`): with autotrim on it is no longer a stick offset; it biases the held load factor by
+`autotrim_manual_g_per_trim` G per unit (full trim = 2 G / 0 G hold), so it still works and the integrator does not
+fight it. With autotrim off it is the original stick offset and the solved JSBSim trim is restored.
+
+Toggle: `[flight] autotrim = true|false` in `config.toml` (default on) and the `T` key in flight. The HUD trim
+line shows `A/T ON|HOLD|STICK|AOA|LOW|GND|ATT|OFF`.
+
+| Key (`[flight]`) | Default | Description |
+|---|---|---|
+| `autotrim` | true | Enable the autotrim |
+| `autotrim_ki` | 3.0 | Integrator gain (trim per G*s at 300 kt TAS; scaled by 300/TAS) |
+| `autotrim_kp` | 0.40 | Proportional gain (smoothed, tau 0.3 s) |
+| `autotrim_kq` | 0.10 | Pitch-rate damping |
+| `autotrim_stick_deadband` | 0.04 | Integrator holds above this stick deflection |
+| `autotrim_min_ias_kts` / `autotrim_full_ias_kts` | 90 / 130 | Low-speed freeze / full authority |
+| `autotrim_trim_min` / `autotrim_trim_max` | -0.6 / 0.6 | Anti-windup limits |
+| `autotrim_manual_g_per_trim` | 1.0 | G bias per unit manual trim |
+
+A 1-G law does not hold altitude in a bank (the vertical component of lift is `cos(bank)` G), and the bare
+airframe has a slow hands-off spiral mode, so very long hands-off flights eventually bank and descend.
