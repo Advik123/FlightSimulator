@@ -14,6 +14,7 @@ class ControlInputs:
     speedbrake: float = 0.0 # 0..1
     pitch_trim: float = 0.0   # -1..1, added to pitch stick (nose-up positive)
     autotrim: bool | None = None   # 1-G autotrim on/off; None = use the flight model default
+    roll_hold: bool | None = None  # bank-attitude hold on/off; None = use the flight model default
     paused: bool = False
     reset: bool = False     # one-shot
 

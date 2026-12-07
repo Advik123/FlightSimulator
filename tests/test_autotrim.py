@@ -90,13 +90,12 @@ def test_freeze_low_speed_aoa_limiter_and_attitude():
     for kw, status in (
         (dict(ias_kts=70.0), "LOW"),
         (dict(aoa_deg=17.0), "AOA"),
-        (dict(bank_deg=85.0), "ATT"),
         (dict(pitch_deg=-85.0), "ATT"),
     ):
         ctl = PitchAutotrim()
         ctl.reset(0.05)
         for _ in range(120):
-            ctl.update(_inp(1.5, **kw))
+            ctl.update(_inp(0.5, **kw))
         assert ctl.integrator == 0.05, (kw, ctl.integrator)
         assert ctl.status == status
 
@@ -138,3 +137,42 @@ def test_rate_damping_opposes_pitch_rate():
     for _ in range(60):
         out = ctl.update(_inp(1.0, pitch_rate=0.2))
     assert out < 0.0
+
+
+def test_bank_compensated_command_is_sane_when_banked_and_inverted():
+    ctl = PitchAutotrim()
+    assert ctl.n_command(0.0, 0.0) == 1.0
+    assert abs(ctl.n_command(0.0, 60.0) - 2.0) < 1e-6
+    assert ctl.n_command(0.0, 80.0) == AUTOTRIM_DEFAULTS["autotrim_bank_max_g"]
+    assert 0.0 < ctl.n_command(0.0, 105.0) < 2.0
+    assert ctl.n_command(0.0, 150.0) == 0.0
+    assert ctl.n_command(0.0, 180.0) == 0.0
+    assert ctl.n_command(0.0, -180.0) == 0.0
+    assert ctl.n_command(0.0, 540.0) == 0.0
+
+
+def test_frozen_trim_cannot_overpull_as_dynamic_pressure_rises():
+    """AoA/attitude freezes block more nose-up trim but never block removing excess pull."""
+    for kw, status in ((dict(aoa_deg=17.0), "AOA"), (dict(pitch_deg=85.0), "ATT")):
+        ctl = PitchAutotrim()
+        ctl.reset(0.3)
+        for _ in range(120):                       # needs more pull: must hold, not wind up
+            ctl.update(_inp(0.5, **kw))
+        assert ctl.integrator == 0.3 and ctl.status == status
+        plant = _Plant(needed=0.0, gain=40.0)      # trim now over-pulls (3x the dynamic pressure)
+        out = ctl.output
+        peak = 0.0
+        for _ in range(int(10 / DT)):
+            n = plant.n(out)
+            peak = max(peak, n)
+            out = ctl.update(_inp(n, tas_kts=900.0, **kw))
+        assert plant.n(out) < 1.05, (kw, plant.n(out))
+        assert ctl.integrator < 0.3
+
+
+def test_inverted_command_unloads_instead_of_pulling_toward_the_ground():
+    ctl = PitchAutotrim()
+    ctl.reset(0.0)
+    plant = _Plant(needed=0.0, gain=10.0)
+    out = _closed_loop(ctl, plant, 10.0, bank_deg=170.0)
+    assert plant.n(out) < 0.2

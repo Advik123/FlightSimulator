@@ -55,6 +55,7 @@ zenith_color = [0.26, 0.48, 0.84]
 [flight]
 jsbsim_model = "f16"          # "f16" (default, JSBSim official F-16 FCS) or "f22" (bundled legacy F-22)
 rate_hz = 120
+roll_hold = true              # bank-attitude hold with the roll stick centred (toggle in flight with Y)
 autotrim = true               # F-22 style 1-G pitch autotrim (toggle in flight with T); see docs/FLIGHT_TUNING.md
 # Stick authority and limiter tuning (see docs/FLIGHT_TUNING.md)
 ias_authority_ref_kts = 160.0

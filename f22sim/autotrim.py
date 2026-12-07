@@ -33,8 +33,9 @@ AUTOTRIM_DEFAULTS: dict[str, float] = {
     "autotrim_full_ias_kts": 130.0,   # full integrator rate at/above this IAS
     "autotrim_trim_min": -0.60,       # anti-windup limits on the nose-up demand
     "autotrim_trim_max": 0.60,
-    "autotrim_max_bank_deg": 80.0,    # frozen beyond this bank / pitch attitude
-    "autotrim_max_pitch_deg": 80.0,
+    "autotrim_max_pitch_deg": 80.0,   # near-vertical: integrator may only reduce nose-up trim
+    "autotrim_bank_comp": 1.0,        # 1 = command 1/cos(bank) G (capped) instead of a flat 1 G
+    "autotrim_bank_max_g": 2.0,       # cap of the bank-compensated command
     "autotrim_ground_bleed_s": 0.5,   # time constant of the on-ground decay to zero
     "autotrim_manual_g_per_trim": 1.0,  # G added to the 1 G command per unit manual trim
 }
@@ -81,8 +82,21 @@ class PitchAutotrim:
         self.n_error = 0.0
         self.status = "OFF" if not self.enabled else "HOLD"
 
-    def n_command(self, manual_trim: float) -> float:
-        return 1.0 + self.tune["autotrim_manual_g_per_trim"] * max(-1.0, min(1.0, manual_trim))
+    def n_command(self, manual_trim: float, bank_deg: float = 0.0) -> float:
+        """Held load factor: 1 G (1/cos(bank), capped, below 90 deg bank; unloaded when inverted).
+
+        A flat 1 G in a steep bank or inverted points lift at the ground and pulls the jet
+        into a dive, so the command is faded to 0 G between 90 and 120 deg of bank.
+        """
+        t = self.tune
+        n = 1.0
+        if t["autotrim_bank_comp"] > 0.0:
+            bank = abs(math.degrees(math.atan2(math.sin(math.radians(bank_deg)), math.cos(math.radians(bank_deg)))))
+            cap = max(1.0, t["autotrim_bank_max_g"])
+            if bank < 90.0:
+                n = min(cap, 1.0 / max(1e-3, math.cos(math.radians(bank))))
+            n *= max(0.0, min(1.0, (120.0 - bank) / 30.0)) if bank > 90.0 else 1.0
+        return n + t["autotrim_manual_g_per_trim"] * max(-1.0, min(1.0, manual_trim))
 
     def update(self, u: AutotrimInputs) -> float:
         """Advance one step and return the nose-up trim demand."""
@@ -102,7 +116,7 @@ class PitchAutotrim:
             self.status = "GND"
             return self.output
 
-        self.n_error = self.n_command(u.manual_trim) - u.n_meas
+        self.n_error = self.n_command(u.manual_trim, u.bank_deg) - u.n_meas
         authority = self._speed_authority(u.ias_kts)
         reason = ""
         if authority <= 0.0:
@@ -111,24 +125,31 @@ class PitchAutotrim:
             reason = "STICK"
         elif u.aoa_deg > u.aoa_limit_deg:
             reason = "AOA"
-        elif abs(u.bank_deg) > t["autotrim_max_bank_deg"] or abs(u.pitch_deg) > t["autotrim_max_pitch_deg"]:
+        elif abs(u.pitch_deg) > t["autotrim_max_pitch_deg"]:
             reason = "ATT"
 
-        if not reason:
+        # Frozen by the AoA limiter or attitude: still allow *less* nose-up trim so the held
+        # value can never over-pull as dynamic pressure rises; only adding pull is blocked.
+        reduce_only = reason in ("AOA", "ATT")
+        if not reason or reduce_only:
             ref = max(50.0, t["autotrim_ref_kts"])
             rate = t["autotrim_ki"] * ref / max(ref * 0.5, u.tas_kts) * authority
             step = rate * self.n_error * u.dt
+            if reduce_only and step > 0.0:
+                step = 0.0
             saturated_high = self.integrator >= hi and step > 0.0
             saturated_low = self.integrator <= lo and step < 0.0
             if not (saturated_high or saturated_low):
                 self.integrator = max(lo, min(hi, self.integrator + step))
-            self.status = "ON"
+            self.status = reason or "ON"
         else:
             self.status = reason
 
         target = 0.0
-        if not reason:
+        if not reason or reduce_only:
             target = t["autotrim_kp"] * self.n_error * authority - t["autotrim_kq"] * u.pitch_rate
+            if reduce_only:
+                target = min(0.0, target)
         self._correction += (target - self._correction) * (1.0 - math.exp(-u.dt / CORRECTION_TAU_S))
         self.output = max(lo, min(hi, self.integrator + self._correction))
         return self.output

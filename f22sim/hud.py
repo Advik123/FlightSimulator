@@ -281,7 +281,9 @@ class Hud:
         self._set(self.thr, f"THR {pct:3.0f}%" + ("  AB" if ab else ""))
         pt = float(info.get("pitch_trim", 0.0) or 0.0)
         auto = str(info.get("autotrim", "") or "")
-        self._set(self.trim, f"TRIM {pt:+.2f}" + (f"  A/T {auto}" if auto else ""))
+        rh = str(info.get("rollhold", "") or "")
+        self._set(self.trim, f"TRIM {pt:+.2f}" + (f"  A/T {auto}" if auto else "")
+                   + (f"  R/H {rh}" if rh else ""))
 
         flags = []
         if state.crashed:

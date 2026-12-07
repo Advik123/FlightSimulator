@@ -271,6 +271,7 @@ class SimApp(ShowBase):
                 "afterburner": controls.afterburner,
                 "pitch_trim": float(controls.pitch_trim),
                 "autotrim": getattr(self.flight, "autotrim_status", "OFF"),
+                "rollhold": getattr(self.flight, "rollhold_status", "OFF"),
             }
             self.hud.update(self.state, self.hud_info)
 
