@@ -140,5 +140,29 @@ line shows `A/T ON|HOLD|STICK|AOA|LOW|GND|ATT|OFF`.
 | `autotrim_trim_min` / `autotrim_trim_max` | -0.6 / 0.6 | Anti-windup limits |
 | `autotrim_manual_g_per_trim` | 1.0 | G bias per unit manual trim |
 
-A 1-G law does not hold altitude in a bank (the vertical component of lift is `cos(bank)` G), and the bare
-airframe has a slow hands-off spiral mode, so very long hands-off flights eventually bank and descend.
+### Bank-aware load command and freezes
+The held load factor is `1/cos(bank)` G (capped at `autotrim_bank_max_g` = 2 G) below 90 deg of bank, and fades to 0 G
+between 90 and 120 deg so an inverted jet is unloaded instead of being pulled toward the ground. When the AoA limiter
+or near-vertical attitude freezes the integrator it can still **remove** nose-up trim (never add), so a frozen trim
+cannot over-pull as dynamic pressure rises. The accelerometer-vs-kinematic bias filter only runs below 20 deg of bank
+and is limited to +/-0.05 G (in a bank the kinematic value only sees the vertical-plane load).
+
+## Roll (bank) hold
+
+`f22sim/rollhold.py`. The JSBSim F-16 roll law is a pure roll-rate command; nothing holds bank, and the airframe has a
+divergent spiral mode (about 10 s e-fold at Mach 1.1, where aileron authority is scheduled down to 15 %). JSBSim's
+solved trim leaves about -0.18 deg of bank, and that seed grew into a steady right roll of 3-4 deg/s within a minute.
+With the roll stick centred the hold levels the wings (bank below 6 deg at release) or holds the captured bank
+(release bank plus 0.35 s of roll-rate lead), via a roll-rate demand `1.2 * bank_error` capped at 30 deg/s added to the
+stick command; the stock rate loop provides the roll-rate damping. Stick deflection is a pure rate command as before.
+Inactive on the ground, below 100 kt IAS and above 80 deg pitch.
+
+Toggle: `[flight] roll_hold = true|false` (default on) and the `Y` key. HUD: `R/H LVL|HOLD|STICK|STBY|OFF`.
+Keys: `rollhold_gain`, `rollhold_max_rate_deg`, `rollhold_level_deg`, `rollhold_stick_deadband`,
+`rollhold_min_ias_kts`, `rollhold_max_pitch_deg`, `rollhold_lead_s`.
+
+## Ground collision
+
+`FlightModel._check_below_ground` crashes (`terrain_strike`) whenever the CG is below the terrain surface, computed from
+MSL height and the terrain function directly rather than JSBSim's `position/h-agl-ft`. A failing terrain query now
+returns the last good height instead of making the ground follow the jet (which kept AGL constant and hid the impact).
