@@ -1,8 +1,4 @@
-"""Procedural F-22 cockpit interior parented to the pilot camera.
-
-All geometry is built from cards and simple meshes; MFD/UFC/minimap textures are
-updated from numpy buffers (no external assets).
-"""
+"""Procedural F-22 cockpit interior parented to the pilot camera."""
 from __future__ import annotations
 
 import math
@@ -21,13 +17,17 @@ from panda3d.core import (
 
 from .types import AircraftState
 
+# Distance from the pilot eye along the camera +Y view axis.
+COCKPIT_Y = 0.50
+
 PANEL = (0.07, 0.07, 0.08, 1.0)
-FRAME = (0.02, 0.02, 0.03, 1.0)
-RAIL = (0.38, 0.39, 0.42, 1.0)
-GLARE = (0.05, 0.05, 0.06, 1.0)
+FRAME = (0.04, 0.04, 0.05, 1.0)
+RAIL = (0.40, 0.41, 0.44, 1.0)
+GLARE = (0.06, 0.06, 0.07, 1.0)
+KEY = (0.16, 0.18, 0.20, 1.0)
 GREEN = (20, 240, 60)
 GREEN_DIM = (15, 170, 45)
-HUD_TINT = (0.55, 0.62, 0.58, 0.12)
+HUD_TINT = (0.45, 0.55, 0.48, 0.15)
 M_TO_FT = 3.280839895
 
 
@@ -38,46 +38,61 @@ class _RamTexture:
         self.rgba = np.zeros((height, width, 4), dtype=np.uint8)
         self.tex = Texture(f"ram-{width}x{height}")
         self.tex.setup_2d_texture(width, height, Texture.T_unsigned_byte, Texture.F_rgba8)
-        for axis in "uv":
-            getattr(self.tex, f"set_wrap_{axis}")(SamplerState.WM_clamp)
-            getattr(self.tex, f"set_minfilter")(SamplerState.FT_linear)
-            getattr(self.tex, f"set_magfilter")(SamplerState.FT_linear)
+        self.tex.set_wrap_u(SamplerState.WM_clamp)
+        self.tex.set_wrap_v(SamplerState.WM_clamp)
+        self.tex.set_minfilter(SamplerState.FT_linear)
+        self.tex.set_magfilter(SamplerState.FT_linear)
         self.push()
 
     def push(self) -> None:
         self.tex.set_ram_image(np.ascontiguousarray(self.rgba).tobytes())
 
 
-def _card(parent: NodePath, name: str, w: float, h: float, color: tuple[float, ...],
-          *, y: float, z: float, x: float = 0.0, hpr: tuple[float, float, float] = (0, 0, 0),
-          alpha: bool = False) -> NodePath:
+def _face_card(
+    parent: NodePath,
+    name: str,
+    width: float,
+    height: float,
+    color: tuple[float, ...],
+    *,
+    x: float = 0.0,
+    z: float = 0.0,
+    y: float = COCKPIT_Y,
+    alpha: bool = False,
+) -> NodePath:
     cm = CardMaker(name)
-    cm.set_frame(-w * 0.5, w * 0.5, -h * 0.5, h * 0.5)
+    cm.set_frame(-width * 0.5, width * 0.5, -height * 0.5, height * 0.5)
     np_ = parent.attach_new_node(cm.generate())
     np_.set_pos(x, y, z)
-    np_.set_hpr(*hpr)
+    np_.set_billboard_point_eye()
     np_.set_color(*color)
     if alpha:
         np_.set_transparency(TransparencyAttrib.M_alpha)
     np_.set_light_off(1)
     np_.set_shader_off(1)
     np_.set_depth_write(not alpha)
+    np_.set_two_sided(True)
     return np_
 
 
+def _label3d(parent: NodePath, name: str, scale: float = 0.022) -> TextNode:
+    tn = TextNode(name)
+    tn.set_align(TextNode.ACenter)
+    tn.set_text_color(0.12, 0.95, 0.3, 1.0)
+    np_ = parent.attach_new_node(tn)
+    np_.set_billboard_point_eye()
+    np_.set_scale(scale)
+    np_.set_light_off(1)
+    return tn
+
+
 def _draw_mfd_bezel(tex: _RamTexture) -> None:
-    tex.rgba[:] = (8, 10, 12, 255)
-    h, w = tex.height, tex.width
-    edge = np.array((22, 24, 28, 255), dtype=np.uint8)
-    tex.rgba[:, :4] = edge
-    tex.rgba[:, -4:] = edge
-    tex.rgba[:4, :] = edge
-    tex.rgba[-4:, :] = edge
-    btn = np.array((40, 42, 48, 255), dtype=np.uint8)
-    step = max(8, w // 16)
-    for i in range(0, w, step):
-        tex.rgba[2:6, i:i + 4] = btn
-        tex.rgba[h - 6:h - 2, i:i + 4] = btn
+    tex.rgba[:] = (12, 14, 16, 255)
+    edge = np.array((28, 30, 34, 255), dtype=np.uint8)
+    tex.rgba[:, :3] = edge
+    tex.rgba[:, -3:] = edge
+    tex.rgba[:3, :] = edge
+    tex.rgba[-3:, :] = edge
 
 
 def _line(tex: _RamTexture, x0: int, y0: int, x1: int, y1: int, rgb: tuple[int, int, int]) -> None:
@@ -101,58 +116,48 @@ def _line(tex: _RamTexture, x0: int, y0: int, x1: int, y1: int, rgb: tuple[int, 
 
 
 def _fill_rect(tex: _RamTexture, x0: int, y0: int, x1: int, y1: int, rgb: tuple[int, int, int]) -> None:
-    x0, x1 = max(0, min(x0, x1)), min(tex.width, max(x0, x1))
-    y0, y1 = max(0, min(y0, y1)), min(tex.height, max(y0, y1))
-    tex.rgba[y0:y1, x0:x1, :3] = rgb
-    tex.rgba[y0:y1, x0:x1, 3] = 255
+    xa, xb = max(0, min(x0, x1)), min(tex.width, max(x0, x1))
+    ya, yb = max(0, min(y0, y1)), min(tex.height, max(y0, y1))
+    tex.rgba[ya:yb, xa:xb, :3] = rgb
+    tex.rgba[ya:yb, xa:xb, 3] = 255
 
 
-def _draw_pfd(tex: _RamTexture, roll_deg: float, pitch_deg: float, ias: float, alt_ft: float) -> None:
+def _draw_pfd(tex: _RamTexture, roll_deg: float, pitch_deg: float) -> None:
     _draw_mfd_bezel(tex)
     h, w = tex.height, tex.width
     cx, cy = w // 2, h // 2
-    horizon = int(cy - pitch_deg * (h / 70.0))
+    horizon = int(cy - pitch_deg * (h / 65.0))
     roll = math.radians(roll_deg)
     cos_r, sin_r = math.cos(roll), math.sin(roll)
-    for dy in range(-cy, h - cy):
+    for dy in range(-cy + 6, h - cy - 6):
         y = cy + dy
-        if y < 4 or y >= h - 4:
-            continue
-        for dx in range(-cx, w - cx):
+        for dx in range(-cx + 6, w - cx - 6):
             x = cx + dx
-            if x < 4 or x >= w - 4:
-                continue
-            rx = int((dx * cos_r - dy * sin_r)) + cx
-            ry = int((dx * sin_r + dy * cos_r)) + horizon
-            if 4 <= rx < w - 4 and 4 <= ry < h - 4:
-                sky = ry < horizon
-                tex.rgba[y, x, :3] = (24, 56, 110) if sky else (92, 70, 42)
+            rx = int(dx * cos_r - dy * sin_r) + cx
+            ry = int(dx * sin_r + dy * cos_r) + horizon
+            if 6 <= rx < w - 6 and 6 <= ry < h - 6:
+                tex.rgba[y, x, :3] = (28, 70, 130) if ry < horizon else (98, 74, 44)
                 tex.rgba[y, x, 3] = 255
-    _line(tex, 4, horizon, w - 4, horizon, GREEN)
-    _fill_rect(tex, 6, 8, 54, 28, (12, 14, 18))
-    _fill_rect(tex, w - 54, 8, w - 6, 28, (12, 14, 18))
-    for i, ch in enumerate(f"{ias:4.0f}"):
-        _fill_rect(tex, 12 + i * 8, 12, 18 + i * 8, 24, GREEN)
-    for i, ch in enumerate(f"{alt_ft:5.0f}"):
-        _fill_rect(tex, w - 50 + i * 7, 12, w - 44 + i * 7, 24, GREEN_DIM)
+    _line(tex, 8, horizon, w - 8, horizon, GREEN)
 
 
 def _draw_radar(tex: _RamTexture, heading_deg: float) -> None:
     _draw_mfd_bezel(tex)
     h, w = tex.height, tex.width
-    cx, cy = w // 2, h // 2 + 8
-    radius = min(cx, cy) - 18
-    _fill_rect(tex, 8, 8, w - 8, 22, (10, 12, 14))
+    cx, cy = w // 2, h // 2 + 4
+    radius = min(cx, cy) - 22
     for r in (radius, int(radius * 0.66), int(radius * 0.33)):
-        pts = 72
-        for i in range(pts):
-            a0 = 2 * math.pi * i / pts
-            a1 = 2 * math.pi * (i + 1) / pts
-            x0 = int(cx + math.sin(a0) * r)
-            y0 = int(cy - math.cos(a0) * r)
-            x1 = int(cx + math.sin(a1) * r)
-            y1 = int(cy - math.cos(a1) * r)
-            _line(tex, x0, y0, x1, y1, GREEN_DIM)
+        for i in range(56):
+            a0 = 2 * math.pi * i / 56
+            a1 = 2 * math.pi * (i + 1) / 56
+            _line(
+                tex,
+                int(cx + math.sin(a0) * r),
+                int(cy - math.cos(a0) * r),
+                int(cx + math.sin(a1) * r),
+                int(cy - math.cos(a1) * r),
+                GREEN_DIM,
+            )
     hdg = math.radians(heading_deg)
     _line(tex, cx, cy, int(cx + math.sin(hdg) * radius), int(cy - math.cos(hdg) * radius), GREEN)
     for ang, dist in ((25, 0.55), (-40, 0.72), (110, 0.4)):
@@ -162,120 +167,124 @@ def _draw_radar(tex: _RamTexture, heading_deg: float) -> None:
         _fill_rect(tex, px - 3, py - 3, px + 3, py + 3, GREEN)
 
 
-def _draw_stores(tex: _RamTexture, state: AircraftState, info: Mapping[str, Any]) -> None:
+def _draw_stores(tex: _RamTexture) -> None:
     _draw_mfd_bezel(tex)
-    h, w = tex.height, tex.width
-    cx, cy = w // 2, h // 2 + 6
-    # Top-down F-22 silhouette (stylized)
+    w = tex.width
+    cx, cy = w // 2, tex.height // 2 + 4
     body = [
-        (cx, cy + 70), (cx + 18, cy + 40), (cx + 55, cy + 10), (cx + 70, cy - 20),
-        (cx + 50, cy - 55), (cx, cy - 75), (cx - 50, cy - 55), (cx - 70, cy - 20),
-        (cx - 55, cy + 10), (cx - 18, cy + 40),
+        (cx, cy + 72), (cx + 16, cy + 42), (cx + 52, cy + 12), (cx + 68, cy - 18),
+        (cx + 48, cy - 52), (cx, cy - 72), (cx - 48, cy - 52), (cx - 68, cy - 18),
+        (cx - 52, cy + 12), (cx - 16, cy + 42),
     ]
     for i in range(len(body)):
         _line(tex, body[i][0], body[i][1], body[(i + 1) % len(body)][0], body[(i + 1) % len(body)][1], GREEN_DIM)
-    fuel = max(0.0, min(1.0, 1.0 - state.alt_msl_m / 12000.0))  # placeholder fuel curve
-    ab = bool(info.get("afterburner", False)) or state.throttle_pos > 1.0
-    lines = [
-        f"FUEL {fuel * 100:4.0f}%",
-        f"THR {state.throttle_pos * 100:4.0f}" + (" AB" if ab else ""),
-        f"GEAR {'DOWN' if state.gear_pos > 0.5 else 'UP  '}",
-        f"SPD BRK {state.speedbrake * 100:3.0f}%",
-        "BAY  CLOSED",
-        "CHAFF 30",
-        "FLARE 15",
-    ]
-    y = 14
-    for text in lines:
-        for i, _ in enumerate(text[:18]):
-            _fill_rect(tex, 12 + i * 6, y, 16 + i * 6, y + 10, GREEN if i < len(text) else GREEN_DIM)
-        y += 14
 
 
-def _draw_minimap(tex: _RamTexture, heading_deg: float, gs_kts: float) -> None:
-    tex.rgba[:] = (36, 58, 32, 220)
+def _draw_minimap(tex: _RamTexture, heading_deg: float) -> None:
+    tex.rgba[:] = (34, 56, 30, 235)
     h, w = tex.height, tex.width
     cx, cy = w // 2, h // 2
-    for r in range(10, min(cx, cy), 14):
-        for i in range(64):
-            a0 = 2 * math.pi * i / 64
-            a1 = 2 * math.pi * (i + 1) / 64
+    for r in range(8, min(cx, cy) - 2, 12):
+        for i in range(40):
+            a0 = 2 * math.pi * i / 40
+            a1 = 2 * math.pi * (i + 1) / 40
             _line(tex, int(cx + math.sin(a0) * r), int(cy + math.cos(a0) * r),
-                  int(cx + math.sin(a1) * r), int(cy + math.cos(a1) * r), (28, 48, 26))
+                  int(cx + math.sin(a1) * r), int(cy + math.cos(a1) * r), (26, 46, 24))
     hdg = math.radians(heading_deg)
-    _line(tex, cx, cy, int(cx + math.sin(hdg) * 30), int(cy - math.cos(hdg) * 30), GREEN)
+    _line(tex, cx, cy, int(cx + math.sin(hdg) * 28), int(cy - math.cos(hdg) * 28), GREEN)
     _fill_rect(tex, cx - 3, cy - 3, cx + 3, cy + 3, GREEN)
-    _fill_rect(tex, 4, h - 18, w - 4, h - 4, (12, 14, 16))
-    label = f"TRK {int(round(heading_deg)) % 360:03d}  GS {gs_kts:3.0f}kt"
-    for i in range(min(len(label), 22)):
-        _fill_rect(tex, 8 + i * 5, h - 16, 11 + i * 5, h - 6, GREEN_DIM)
 
 
 class CockpitInterior:
     """Pilot-view cockpit shell and live instrument textures."""
 
+    REQUIRED_PARTS = (
+        "bow_top", "rail_l", "rail_r", "hud_glass", "hud_frame",
+        "glareshield", "mfd_l", "mfd_c", "mfd_r", "ufc_display",
+    )
+
     def __init__(self, base: Any, camera: NodePath) -> None:
         self.base = base
+        self.parts: dict[str, NodePath] = {}
         self.root = camera.attach_new_node("cockpit_interior")
         self.root.set_bin("fixed", 40)
         self._active = False
         self._mfd_l = _RamTexture(256, 256)
         self._mfd_c = _RamTexture(320, 320)
         self._mfd_r = _RamTexture(256, 256)
-        self._ufc = _RamTexture(256, 64)
-        self._minimap = _RamTexture(128, 128)
-        self._aux_l = _RamTexture(128, 96)
-        self._aux_r = _RamTexture(128, 96)
+        self._minimap = _RamTexture(160, 160)
+        self._aux_l = _RamTexture(128, 72)
+        self._aux_r = _RamTexture(128, 72)
         self._build_shell()
-        self._ufc_text = self._make_ufc_text()
+        self._build_overlay_minimap()
+        self._pfd_text = _label3d(self.root, "pfd_hud")
+        self._pfd_text_np = NodePath.any_path(self._pfd_text)
+        self._stores_text = _label3d(self.root, "stores_hud", scale=0.017)
+        self._stores_text_np = NodePath.any_path(self._stores_text)
+        self._stores_text.set_align(TextNode.ALeft)
+        self._ufc_text = _label3d(self.root, "ufc_disp_text", scale=0.016)
+        self._ufc_text_np = NodePath.any_path(self._ufc_text)
+        self._pos_labels()
         self.root.hide()
 
-    def _make_ufc_text(self) -> NodePath:
-        tn = TextNode("ufc_overlay")
-        tn.set_text_color(0.1, 0.95, 0.25, 1.0)
-        tn.set_align(TextNode.ACenter)
-        np_ = self.root.attach_new_node(tn)
-        np_.set_pos(0, 0.41, -0.14)
-        np_.set_hpr(0, 0, 0)
-        np_.set_scale(0.028)
+    def _register(self, name: str, np_: NodePath) -> NodePath:
+        self.parts[name] = np_
         return np_
 
+    def _pos_labels(self) -> None:
+        self._pfd_text_np.set_pos(-0.29, COCKPIT_Y + 0.002, -0.08)
+        self._stores_text_np.set_pos(0.22, COCKPIT_Y + 0.002, -0.10)
+        self._ufc_text_np.set_pos(0.13, COCKPIT_Y + 0.002, -0.055)
+
+    def _build_overlay_minimap(self) -> None:
+        cm = CardMaker("minimap_overlay")
+        cm.set_frame(-0.5, 0.5, -0.5, 0.5)
+        self._minimap_overlay = self.base.aspect2d.attach_new_node(cm.generate())
+        self._minimap_overlay.set_texture(self._minimap.tex)
+        self._minimap_overlay.set_pos(0.74, 0, 0.58)
+        self._minimap_overlay.set_scale(0.16)
+        self._minimap_caption = self.base.aspect2d.attach_new_node(TextNode("minimap_cap"))
+        tn = self._minimap_caption.node()
+        tn.set_align(TextNode.ACenter)
+        tn.set_text_color(0.1, 0.85, 0.28, 1.0)
+        tn.set_text("")
+        self._minimap_caption.set_scale(0.032)
+        self._minimap_caption.set_pos(0.74, 0, 0.47)
+        self._minimap_overlay.hide()
+        self._minimap_caption.hide()
+
     def _build_shell(self) -> None:
-        y_frame, z_top = 0.52, 0.36
-        # Side rails
-        _card(self.root, "rail_l", 0.14, 0.95, RAIL, y=0.38, z=-0.05, x=-0.62)
-        _card(self.root, "rail_r", 0.14, 0.95, RAIL, y=0.38, z=-0.05, x=0.62)
-        # Canopy bow
-        _card(self.root, "bow_top", 1.15, 0.1, FRAME, y=y_frame, z=z_top)
-        _card(self.root, "bow_l", 0.08, 0.45, FRAME, y=0.46, z=0.12, x=-0.58, hpr=(-8, 0, 0))
-        _card(self.root, "bow_r", 0.08, 0.45, FRAME, y=0.46, z=0.12, x=0.58, hpr=(8, 0, 0))
-        _card(self.root, "glare", 1.0, 0.22, GLARE, y=0.43, z=-0.12)
-        # HUD combiner glass
-        _card(self.root, "hud_glass", 0.36, 0.24, HUD_TINT, y=0.405, z=0.02, alpha=True)
-        _card(self.root, "hud_frame_t", 0.38, 0.012, FRAME, y=0.405, z=0.14)
-        _card(self.root, "hud_frame_b", 0.38, 0.012, FRAME, y=0.405, z=-0.1)
-        _card(self.root, "hud_frame_l", 0.012, 0.24, FRAME, y=0.405, z=0.02, x=-0.19)
-        _card(self.root, "hud_frame_r", 0.012, 0.24, FRAME, y=0.405, z=0.02, x=0.19)
-        # UFC keypad
+        y = COCKPIT_Y
+        self._register("bow_top", _face_card(self.root, "bow_top", 0.88, 0.065, FRAME, z=0.17, y=y))
+        self._register("rail_l", _face_card(self.root, "rail_l", 0.11, 0.44, RAIL, x=-0.43, z=0.02, y=y))
+        self._register("rail_r", _face_card(self.root, "rail_r", 0.11, 0.44, RAIL, x=0.43, z=0.02, y=y))
+        self._register("hud_glass", _face_card(self.root, "hud_glass", 0.28, 0.14, HUD_TINT, z=0.08, y=y, alpha=True))
+        frame = self.root.attach_new_node("hud_frame")
+        _face_card(frame, "hf_t", 0.30, 0.008, FRAME, z=0.15, y=y)
+        _face_card(frame, "hf_b", 0.30, 0.008, FRAME, z=0.01, y=y)
+        _face_card(frame, "hf_l", 0.008, 0.14, FRAME, x=-0.15, z=0.08, y=y)
+        _face_card(frame, "hf_r", 0.008, 0.14, FRAME, x=0.15, z=0.08, y=y)
+        self._register("hud_frame", frame)
+        self._register("glareshield", _face_card(self.root, "glare", 0.72, 0.06, GLARE, z=-0.02, y=y))
         for row in range(3):
             for col in range(5):
-                _card(
-                    self.root, f"ufc_{row}_{col}", 0.038, 0.032, (0.18, 0.2, 0.22, 1.0),
-                    y=0.41, z=-0.155 - row * 0.038, x=-0.11 + col * 0.042,
+                _face_card(
+                    self.root, f"ufc_k{row}_{col}", 0.032, 0.026, KEY,
+                    x=-0.11 + col * 0.036, z=-0.08 - row * 0.03, y=y,
                 )
-        _card(self.root, "ufc_disp", 0.28, 0.11, (0.02, 0.03, 0.02, 1.0), y=0.41, z=-0.135, x=0.16)
-        self._tex_card(self.root, "mfd_l", self._mfd_l.tex, 0.26, 0.26, y=0.48, z=-0.38, x=-0.34)
-        self._tex_card(self.root, "mfd_c", self._mfd_c.tex, 0.34, 0.34, y=0.5, z=-0.38, x=0.0)
-        self._tex_card(self.root, "mfd_r", self._mfd_r.tex, 0.26, 0.26, y=0.48, z=-0.38, x=0.34)
-        self._tex_card(self.root, "aux_l", self._aux_l.tex, 0.14, 0.1, y=0.44, z=0.0, x=-0.34)
-        self._tex_card(self.root, "aux_r", self._aux_r.tex, 0.14, 0.1, y=0.44, z=0.0, x=0.34)
-        _card(self.root, "main_panel", 1.22, 0.52, PANEL, y=0.47, z=-0.38)
-        self._tex_card(self.root, "minimap", self._minimap.tex, 0.18, 0.18, y=0.42, z=0.22, x=0.48)
+        self._register(
+            "ufc_display",
+            _face_card(self.root, "ufc_disp", 0.24, 0.075, (0.03, 0.04, 0.03, 1.0), x=0.13, z=-0.065, y=y),
+        )
+        self._register("mfd_l", self._tex_face("mfd_l", self._mfd_l.tex, 0.27, 0.30, x=-0.30, z=-0.14, y=y))
+        self._register("mfd_c", self._tex_face("mfd_c", self._mfd_c.tex, 0.34, 0.34, x=0.0, z=-0.15, y=y))
+        self._register("mfd_r", self._tex_face("mfd_r", self._mfd_r.tex, 0.27, 0.30, x=0.30, z=-0.14, y=y))
+        self._register("aux_l", self._tex_face("aux_l", self._aux_l.tex, 0.11, 0.055, x=-0.33, z=0.03, y=y))
+        self._register("aux_r", self._tex_face("aux_r", self._aux_r.tex, 0.11, 0.055, x=0.33, z=0.03, y=y))
+        self._register("panel_base", _face_card(self.root, "panel_base", 0.92, 0.28, PANEL, z=-0.19, y=y - 0.01))
 
-    @staticmethod
-    def _tex_card(parent: NodePath, name: str, texture: Texture,
-                  w: float, h: float, *, y: float, z: float, x: float = 0.0) -> NodePath:
-        np_ = _card(parent, name, w, h, (1, 1, 1, 1), y=y, z=z, x=x)
+    def _tex_face(self, name: str, texture: Texture, w: float, h: float, **kwargs) -> NodePath:
+        np_ = _face_card(self.root, name, w, h, (1, 1, 1, 1), **kwargs)
         np_.set_texture(texture)
         return np_
 
@@ -283,8 +292,12 @@ class CockpitInterior:
         self._active = bool(active)
         if self._active:
             self.root.show()
+            self._minimap_overlay.show()
+            self._minimap_caption.show()
         else:
             self.root.hide()
+            self._minimap_overlay.hide()
+            self._minimap_caption.hide()
 
     @property
     def active(self) -> bool:
@@ -295,23 +308,35 @@ class CockpitInterior:
             return
         info = info or {}
         alt_ft = state.alt_msl_m * M_TO_FT
-        _draw_pfd(self._mfd_l, state.roll_deg, state.pitch_deg, state.ias_kts, alt_ft)
+        _draw_pfd(self._mfd_l, state.roll_deg, state.pitch_deg)
         _draw_radar(self._mfd_c, state.heading_deg)
-        _draw_stores(self._mfd_r, state, info)
-        gs_kts = state.tas_mps * 1.94384
-        _draw_minimap(self._minimap, state.heading_deg, gs_kts)
+        _draw_stores(self._mfd_r)
+        gs_kts = state.tas_mps * 1.94384 if state.tas_mps > 0 else state.ias_kts
+        _draw_minimap(self._minimap, state.heading_deg)
         for aux in (self._aux_l, self._aux_r):
-            aux.rgba[:] = (8, 10, 12, 255)
-            _fill_rect(aux, 4, 4, aux.width - 4, aux.height - 4, (16, 18, 22))
-        _fill_rect(self._aux_l, 6, 6, self._aux_l.width - 6, 24, (10, 12, 14))
-        _fill_rect(self._aux_r, 6, 6, self._aux_r.width - 6, 24, (10, 12, 14))
+            aux.rgba[:] = (10, 12, 14, 255)
+            _fill_rect(aux, 4, 4, aux.width - 4, aux.height - 4, (18, 20, 24))
+        _fill_rect(self._aux_l, 10, 10, 118, 22, GREEN)
+        _fill_rect(self._aux_r, 10, 10, 118, 22, GREEN_DIM)
         for tex in (self._mfd_l, self._mfd_c, self._mfd_r, self._minimap, self._aux_l, self._aux_r):
             tex.push()
+        self._pfd_text.set_text(f"IAS {state.ias_kts:4.0f}\nALT {alt_ft:5.0f}")
         ab = bool(info.get("afterburner", False)) or state.throttle_pos > 1.0
-        self._ufc_text.node().setText(
-            f"COMM 1  ALT {int(round(alt_ft)):5d}\n"
-            f"HDG {int(round(state.heading_deg)) % 360:03d}  IAS {state.ias_kts:3.0f}\n"
+        fuel = max(0.0, min(1.0, 0.85 - state.alt_msl_m / 15000.0))
+        self._stores_text.set_text(
+            f"FUEL {fuel * 100:4.0f}%\n"
+            f"THR {state.throttle_pos * 100:4.0f}" + ("  AB\n" if ab else "\n") +
+            f"GEAR {'DN' if state.gear_pos > 0.5 else 'UP'}\n"
+            f"BRK {state.speedbrake * 100:3.0f}%\n"
+            "CHAFF 30  FLARE 15"
+        )
+        self._ufc_text.set_text(
+            f"COMM1 ALT {int(round(alt_ft)):5d}\n"
+            f"HDG {int(round(state.heading_deg)) % 360:03d}  GS {gs_kts:3.0f}\n"
             f"{'A/B ON ' if ab else 'A/B OFF'}  G {state.g_load:3.1f}"
+        )
+        self._minimap_caption.node().set_text(
+            f"TRK {int(round(state.heading_deg)) % 360:03d}  GS {gs_kts:3.0f}kt"
         )
 
 
@@ -323,7 +348,7 @@ def save_screenshot(base: Any, directory: str = "screenshots") -> str | None:
     out = Path(directory)
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"cockpit_{int(time.time())}.png"
-    for _ in range(3):
+    for _ in range(6):
         base.graphicsEngine.render_frame()
     ok = base.win.save_screenshot(Filename.from_os_specific(str(path)))
     return str(path) if ok else None

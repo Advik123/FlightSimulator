@@ -11,21 +11,27 @@ from tests.conftest import ROOT
 
 SCRIPT = """
 from f22sim.app import SimApp
+from f22sim.camera import COCKPIT_HFOV_DEG, COCKPIT_VFOV_DEG
+from f22sim.cockpit_projection import assert_parts_in_view
 from f22sim.config import load_config
 
 cfg = load_config('config.toml')
-cfg['graphics'].update(width=320, height=200)
+cfg['graphics'].update(width=1600, height=900)
 cfg['model']['glb_path'] = '__GLB_PATH__'
 cfg.setdefault('camera', {})['default_view'] = 'cockpit'
 app = SimApp(cfg, offscreen=True)
-for _ in range(12):
+chase_fov = app.camera_rig.chase_fov
+for _ in range(20):
     app.advance(1 / 60)
 assert app.camera_rig.mode == 'cockpit'
-assert app.cockpit.active
-correction = app.aircraft.find('**/F22_Correction')
-assert not correction.is_empty() and correction.is_hidden()
-app.camera_rig.cycle_mode()
-assert app.camera_rig.mode == 'orbit'
+h, v = app.camLens.get_fov()
+assert abs(h - COCKPIT_HFOV_DEG) < 0.5 and abs(v - COCKPIT_VFOV_DEG) < 0.5
+parts = {k: app.cockpit.parts[k] for k in app.cockpit.REQUIRED_PARTS}
+assert_parts_in_view(app, parts, margin=0.03)
+app.camera_rig.set_mode('chase')
+restored = tuple(float(x) for x in app.camLens.get_fov())
+assert abs(restored[0] - chase_fov[0]) < 0.5 and abs(restored[1] - chase_fov[1]) < 0.5
+assert not app.cockpit.active
 app.camera_rig.set_mode('cockpit')
 app.advance(1 / 60)
 assert app.cockpit.active
@@ -33,7 +39,7 @@ print('COCKPIT_VIEW_OK')
 """
 
 
-def test_cockpit_view_toggle_headless():
+def test_cockpit_view_projection_and_fov_headless():
     glb = str(ROOT / "F-22 Model" / "F22_Raptor_v3.glb")
     out = subprocess.run(
         [sys.executable, "-c", SCRIPT.replace("__GLB_PATH__", glb.replace("\\", "\\\\"))],
@@ -42,7 +48,7 @@ def test_cockpit_view_toggle_headless():
         text=True,
         timeout=180,
     )
-    assert "COCKPIT_VIEW_OK" in out.stdout, out.stdout[-800:] + out.stderr[-1200:]
+    assert "COCKPIT_VIEW_OK" in out.stdout, out.stdout[-800:] + out.stderr[-1600:]
 
 
 def test_config_default_view_validation():

@@ -239,8 +239,8 @@ class Hud:
             return
         self._layout = layout
         if layout == "cockpit":
-            self.root.set_scale(0.58)
-            self.root.set_pos(0, 0, 0.1)
+            self.root.set_scale(0.46)
+            self.root.set_pos(0, 0, 0.19)
         else:
             self.root.set_scale(1.0)
             self.root.set_pos(0, 0, 0)

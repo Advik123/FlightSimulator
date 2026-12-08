@@ -27,7 +27,9 @@ ORBIT_MIN_M = 12.0
 ORBIT_MAX_M = 200.0
 ORBIT_SENSITIVITY = 160.0
 NEAR_CHASE_M = 1.0
-NEAR_COCKPIT_M = 0.15
+NEAR_COCKPIT_M = 0.04
+COCKPIT_HFOV_DEG = 82.0
+COCKPIT_VFOV_DEG = 50.0
 
 
 def smoothing_alpha(dt: float, tau: float) -> float:
@@ -68,6 +70,7 @@ class CameraRig:
         self._orbit_pitch = 15.0
         self._orbit_distance = 45.0
         self._last_mouse: tuple[float, float] | None = None
+        self._chase_fov = tuple(float(x) for x in self.base.camLens.get_fov())
         self.mode = mode
         self.set_mode(mode)
 
@@ -80,6 +83,7 @@ class CameraRig:
         """Switch camera mode; raises ``ValueError`` for unknown names."""
         if mode not in MODES:
             raise ValueError(f"unknown camera mode {mode!r}; expected one of {MODES}")
+        previous = self.mode
         self.mode = mode
         self._chase_ready = False
         self._chase_attitude_ready = False
@@ -87,14 +91,18 @@ class CameraRig:
         self._cockpit_head_h = 0.0
         self._cockpit_head_p = 0.0
         if mode == "cockpit":
+            if previous != "cockpit":
+                self._chase_fov = tuple(float(x) for x in self.base.camLens.get_fov())
             self.cam.reparent_to(self._cockpit_mount)
             self.cam.set_pos_hpr(0, 0, 0, 0, 0, 0)
             self._set_near(NEAR_COCKPIT_M)
+            self._apply_cockpit_fov()
             if self.hide_canopy_in_cockpit and not self._canopy.is_empty():
                 self._canopy.hide()
         else:
             self.cam.reparent_to(self.base.render)
             self._set_near(NEAR_CHASE_M)
+            self._restore_chase_fov()
             if not self._canopy.is_empty():
                 self._canopy.show()
         if self._cockpit is not None:
@@ -126,6 +134,19 @@ class CameraRig:
     def _set_near(self, near: float) -> None:
         lens = self.base.camLens
         lens.set_near(near)
+
+    def _apply_cockpit_fov(self) -> None:
+        self.base.camLens.set_fov(COCKPIT_HFOV_DEG, COCKPIT_VFOV_DEG)
+
+    def _restore_chase_fov(self) -> None:
+        if self._chase_fov:
+            h, v = self._chase_fov
+            self.base.camLens.set_fov(h, v)
+
+    @property
+    def chase_fov(self) -> tuple[float, float]:
+        """Horizontal and vertical FOV (degrees) used outside cockpit mode."""
+        return tuple(self._chase_fov)
 
     def orbit_drag(self, dx: float, dy: float) -> None:
         """Rotate the orbit camera by normalized mouse deltas."""
