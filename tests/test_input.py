@@ -219,3 +219,20 @@ def test_set_throttle_clamps():
     assert m._throttle == 0.0
     m.set_throttle(0.4)
     assert m._throttle == 0.4
+
+
+def test_autotrim_toggle_key_and_reset_controls():
+    mgr = make()
+    assert mgr.poll(0.1).autotrim is True
+    mgr.base.events["t"]()
+    assert mgr.poll(0.1).autotrim is False
+    mgr.reset_controls()
+    assert mgr.poll(0.1).autotrim is True
+
+
+def test_autotrim_config_default_off():
+    mgr = make(cfg={"input": {"joystick": False}, "flight": {"autotrim": False}})
+    assert mgr.poll(0.1).autotrim is False
+    mgr.base.events["t"]()
+    mgr.reset_controls()
+    assert mgr.poll(0.1).autotrim is False

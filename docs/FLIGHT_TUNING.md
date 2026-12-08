@@ -98,3 +98,79 @@ max_commanded_g = 9.0
 
 - Optional: show pitch trim on HUD from `controls.pitch_trim`.
 - Optional: add trim hints to on-screen help (`[` `]` / Home / End).
+
+## F-22 1-G pitch autotrim
+
+With the pitch stick centred the flight control law holds **1 G of path-normal load factor**, so the
+jet keeps its flight path as speed, altitude and Mach change (no fixed-trim nose drift) without the
+pilot trimming. Code: `f22sim/autotrim.py` (controller) and `FlightModel` in `f22sim/flight.py` (wiring).
+
+Control law (runs once per `step()`):
+
+```
+n_meas  = Nz*cos(alpha) + Nx*sin(alpha) - bias        # path-normal G; bias tracks cos(gamma)+V*gamma_dot/g
+e       = n_cmd - n_meas,  n_cmd = 1 + g_per_trim * manual_trim
+I      += Ki * (ref_kts / TAS) * authority(IAS) * e * dt     # gated, clamped
+trim_up = I + lowpass(Kp*e*authority - Kq*q)                 # Kq: pitch-rate damping
+fcs/pitch-trim-cmd-norm = -trim_up                           # JSBSim elevator cmd is negative = nose up
+```
+
+The pilot stick still goes through the normal command path (`fcs/elevator-cmd-norm`) on top of the trim,
+so authority is unchanged. The integrator **holds** while the stick is deflected (> `autotrim_stick_deadband`),
+when AoA is above `aoa_limit_soft_deg` (limiter active), above 80 deg bank/pitch, and below `autotrim_min_ias_kts`
+(fades in to full rate at `autotrim_full_ias_kts`). On the ground it bleeds to zero. It is seeded from
+JSBSim's solved trim on every Reset (`FlightModel.reset`; `InputManager.reset_controls` restores the toggle).
+Anti-windup: output clamped to `autotrim_trim_min/max` and the integrator stops integrating into a limit.
+
+**Manual trim** (`[` `]`): with autotrim on it is no longer a stick offset; it biases the held load factor by
+`autotrim_manual_g_per_trim` G per unit (full trim = 2 G / 0 G hold), so it still works and the integrator does not
+fight it. With autotrim off it is the original stick offset and the solved JSBSim trim is restored.
+
+Toggle: `[flight] autotrim = true|false` in `config.toml` (default on) and the `T` key in flight. The HUD trim
+line shows `A/T ON|HOLD|STICK|AOA|LOW|GND|ATT|OFF`.
+
+| Key (`[flight]`) | Default | Description |
+|---|---|---|
+| `autotrim` | true | Enable the autotrim |
+| `autotrim_ki` | 1.5 | Integrator gain (trim per G*s at 300 kt TAS; scaled by 300/TAS) |
+| `autotrim_kp` | 0.40 | Proportional gain (smoothed, tau 0.3 s) |
+| `autotrim_kq` | 0.30 | Pitch-rate damping |
+| `autotrim_stick_deadband` / `autotrim_stick_release` | 0.05 / 0.03 | Stick Schmitt trigger: holds above the first, resumes below the second |
+| `autotrim_release_delay_s` / `autotrim_release_fade_s` | 0.8 / 2.0 | After release: loop off for the delay, then fades in |
+| `autotrim_err_clip_g` | 0.5 | Load-factor error seen by the loop is limited to this |
+| `autotrim_min_ias_kts` / `autotrim_full_ias_kts` | 90 / 130 | Low-speed freeze / full authority |
+| `autotrim_trim_min` / `autotrim_trim_max` | -0.6 / 0.6 | Anti-windup limits |
+| `autotrim_manual_g_per_trim` | 1.0 | G bias per unit manual trim |
+
+### Bank-aware load command and freezes
+The held load factor is `1/cos(bank)` G (capped at `autotrim_bank_max_g` = 2 G) below 90 deg of bank, and fades to 0 G
+between 90 and 120 deg so an inverted jet is unloaded instead of being pulled toward the ground. When the AoA limiter
+or near-vertical attitude freezes the integrator it can still **remove** nose-up trim (never add), so a frozen trim
+cannot over-pull as dynamic pressure rises. The accelerometer-vs-kinematic bias filter only runs below 20 deg of bank
+and is limited to +/-0.05 G (in a bank the kinematic value only sees the vertical-plane load).
+
+## Roll (bank) hold
+
+`f22sim/rollhold.py`. The JSBSim F-16 roll law is a pure roll-rate command; nothing holds bank, and the airframe has a
+divergent spiral mode (about 10 s e-fold at Mach 1.1, where aileron authority is scheduled down to 15 %). JSBSim's
+solved trim leaves about -0.18 deg of bank, and that seed grew into a steady right roll of 3-4 deg/s within a minute.
+With the roll stick centred the hold levels the wings (bank below 6 deg at release) or holds the captured bank
+(release bank plus 0.35 s of roll-rate lead), via a roll-rate demand `1.2 * bank_error` capped at 30 deg/s added to the
+stick command; the stock rate loop provides the roll-rate damping. Stick deflection is a pure rate command as before.
+Inactive on the ground, below 100 kt IAS and above 80 deg pitch.
+
+Toggle: `[flight] roll_hold = true|false` (default on) and the `Y` key. HUD: `R/H LVL|HOLD|STICK|STBY|OFF`.
+Keys: `rollhold_gain`, `rollhold_max_rate_deg`, `rollhold_level_deg`, `rollhold_stick_deadband`,
+`rollhold_min_ias_kts`, `rollhold_max_pitch_deg`, `rollhold_lead_s`.
+
+## Ground collision
+
+`FlightModel._check_below_ground` crashes (`terrain_strike`) whenever the CG is below the terrain surface, computed from
+MSL height and the terrain function directly rather than JSBSim's `position/h-agl-ft`. A failing terrain query now
+returns the last good height instead of making the ground follow the jet (which kept AGL constant and hid the impact).
+
+### Pull-and-release behaviour
+After the stick returns to centre the airframe's own pitch rate and G are still decaying, and that error is not a trim
+error. The loop therefore stays off for `autotrim_release_delay_s`, fades in over `autotrim_release_fade_s` (HUD
+`A/T STICK -> HOLD -> ON`, one transition each, with a stick Schmitt trigger), and sees at most +/-0.5 G of error.
+Ki was lowered 3.0 -> 1.5 and Kq raised 0.10 -> 0.30. `tests/test_pull_release.py` covers 160 kt to Mach 1.5.

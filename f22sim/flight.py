@@ -22,6 +22,8 @@ from typing import Any, Callable, Optional
 import jsbsim
 
 from f22sim.attitude import wrap_angle_deg
+from f22sim.rollhold import ROLLHOLD_DEFAULTS, RollHold, RollHoldInputs
+from f22sim.autotrim import AUTOTRIM_DEFAULTS, AutotrimInputs, PitchAutotrim
 from f22sim.types import AircraftState, ControlInputs
 
 FT_TO_M = 0.3048
@@ -48,6 +50,12 @@ F16_MAX_AILERON_RAD = 0.375
 GROUND_SETTLE_S = 3.0
 TRIM_ITERATIONS = 6
 TRIM_RUN_S = 3.0
+G_FPS2 = 32.174
+BELOW_GROUND_MARGIN_M = -0.1   # CG this far below the surface is always a collision
+ROLL_RATE_NORM_PER_RAD_S = 0.31821   # JSBSim F-16 fcs/roll-rate-norm gain
+N_BIAS_TAU_S = 4.0
+N_BIAS_MAX_BANK_DEG = 20.0
+N_BIAS_LIMIT_G = 0.05    # the real accelerometer-vs-kinematic offset is a few thousandths of a G
 
 DIRT_ROLLING_FRICTION_MULT = 3.5
 DIRT_EXTRA_BRAKE = 0.12
@@ -162,6 +170,7 @@ class FlightModel:
         self._accumulator = 0.0
         self._sim_time = 0.0
         self._missing: set[str] = set()
+        self._last_terrain_m = 0.0
         self._clamped = False
         self._ground_offset_m = 0.0
         self._last_state = AircraftState()
@@ -178,6 +187,16 @@ class FlightModel:
                     self._tune[key] = float(flight_cfg[key])
                 except (TypeError, ValueError):
                     self._tune[key] = default
+        autotrim_tune = {k: v for k, v in flight_cfg.items() if k in AUTOTRIM_DEFAULTS}
+        self._autotrim_default = bool(flight_cfg.get("autotrim", True))
+        self._autotrim = PitchAutotrim(autotrim_tune, enabled=self._autotrim_default)
+        self._autotrim_supported = True
+        self._native_pitch_trim = 0.0
+        rollhold_tune = {k: v for k, v in flight_cfg.items() if k in ROLLHOLD_DEFAULTS}
+        self._rollhold_default = bool(flight_cfg.get("roll_hold", True))
+        self._rollhold = RollHold(rollhold_tune, enabled=self._rollhold_default)
+        self._prev_gamma: Optional[float] = None
+        self._n_bias = 0.0
         self._select_model()
 
     def _load_runway_config(self, config: dict) -> dict:
@@ -352,15 +371,36 @@ class FlightModel:
         else:
             alt = max(alt_msl_m, terrain_m + 30.0)
             self._reset_airborne(lat, lon, alt, terrain_m, heading_deg, speed_kts)
+        self._reset_autotrim(on_ground)
+        self._rollhold.enabled = self._rollhold_default
+        self._rollhold.reset()
         self._last_state = self._read_state()
         return self._last_state
 
+    def _reset_autotrim(self, on_ground: bool) -> None:
+        """Restart the autotrim controller from the solved trim (or neutral on the ground)."""
+        self._autotrim.enabled = self._autotrim_default
+        self._autotrim_supported = "fcs/pitch-trim-cmd-norm" not in self._missing
+        trim_cmd = 0.0 if on_ground else self._get("fcs/pitch-trim-cmd-norm")
+        self._native_pitch_trim = trim_cmd
+        self._autotrim.reset(-trim_cmd)
+        self._prev_gamma = None
+        self._n_bias = 0.0
+        if not on_ground:
+            # The solved trim is steady, so the kinematic load factor is cos(gamma).
+            gamma = _finite(self._get("flight-path/gamma-rad"), 0.0)
+            self._n_bias = _clamp(self._path_normal_load_g(0.0) - math.cos(gamma), -N_BIAS_LIMIT_G, N_BIAS_LIMIT_G)
+            self._prev_gamma = None
+
     def _terrain_at(self, x_m: float, y_m: float) -> float:
+        """Ground height MSL; falls back to the last good value rather than following the jet."""
         try:
             value = float(self._terrain_fn(x_m, y_m))
         except Exception:  # noqa: BLE001 - terrain must never kill the sim
-            return self._last_state.alt_msl_m - self._last_state.alt_agl_m
-        return value if math.isfinite(value) else 0.0
+            value = float("nan")
+        if math.isfinite(value):
+            self._last_terrain_m = value
+        return self._last_terrain_m
 
     def _apply_ic(
         self, lat: float, lon: float, alt_m: float, terrain_m: float,
@@ -502,6 +542,27 @@ class FlightModel:
         """Throttle (0..1, non-afterburner) found by the last airborne trim."""
         return _clamp(self._trim_throttle / self._profile.mil_throttle_cmd, 0.0, 1.0)
 
+    @property
+    def autotrim_enabled(self) -> bool:
+        return self._autotrim.enabled and self._autotrim_supported
+
+    @property
+    def autotrim_status(self) -> str:
+        """Short HUD string: ``OFF`` or the controller state (ON, HOLD, STICK, AOA, ...)."""
+        if not self.autotrim_enabled:
+            return "OFF"
+        return self._autotrim.status
+
+    @property
+    def rollhold_status(self) -> str:
+        """Short HUD string: ``OFF`` or LVL / HOLD / STICK / STBY."""
+        return self._rollhold.status if self._rollhold.enabled else "OFF"
+
+    @property
+    def autotrim_demand(self) -> float:
+        """Current nose-up trim demand (-1..1) written to the pitch channel."""
+        return self._autotrim.output
+
     # ------------------------------------------------------------------- step
     def step(self, dt: float, controls: ControlInputs) -> AircraftState:
         """Advance the simulation by ``dt`` seconds of wall time and return state."""
@@ -512,7 +573,7 @@ class FlightModel:
         if self._crashed:
             return self._last_state
         dt = min(dt, MAX_FRAME_DT_S)
-        self._apply_controls(controls)
+        self._apply_controls(controls, dt)
         self._update_terrain()
         step_s = 1.0 / self._rate_hz
         self._accumulator += dt
@@ -531,6 +592,7 @@ class FlightModel:
             self.reset(*self._last_reset)
             return self._last_state
         self._clamp_to_terrain()
+        self._check_below_ground()
         self._last_state = self._read_state()
         return self._last_state
 
@@ -580,15 +642,82 @@ class FlightModel:
     def _shape_roll_command(self, roll: float, ias_kts: float) -> float:
         return _clamp(roll * self._ias_authority_scale(ias_kts, "roll"), -1.0, 1.0)
 
-    def _apply_controls(self, c: ControlInputs) -> None:
+    def _path_normal_load_g(self, dt: float) -> float:
+        """Load factor normal to the flight path (1.0 in level unaccelerated flight).
+
+        The fast signal is the accelerometer: body ``Nz``/``Nx`` (aero + thrust, G)
+        rotated by the angle of attack, which removes the thrust/drag component along
+        the velocity. Its small, condition-dependent bias is removed with a slow
+        complementary filter against the kinematic value ``cos(gamma) + V*gamma_dot/g``,
+        so that exactly 1.0 means a level (constant flight path angle) trajectory.
+        """
+        nz = _finite(self._get("accelerations/Nz", 1.0), 1.0)
+        nx = _finite(self._get("accelerations/Nx", 0.0), 0.0)
+        alpha = math.radians(_clamp(wrap_angle_deg(self._get("aero/alpha-deg")), -60.0, 60.0))
+        n_accel = nz * math.cos(alpha) + nx * math.sin(alpha)
+        gamma = _finite(self._get("flight-path/gamma-rad"), 0.0)
+        bank = abs(wrap_angle_deg(self._get("attitude/phi-deg")))
+        if self._prev_gamma is not None and dt > 0.0 and bank < N_BIAS_MAX_BANK_DEG:
+            # The kinematic value only sees the vertical-plane load, so it is a valid
+            # reference only in near-level flight; in a bank the estimate is held.
+            gamma_dot = (gamma - self._prev_gamma) / dt
+            vt = max(0.0, _finite(self._get("velocities/vt-fps")))
+            n_kin = math.cos(gamma) + vt * gamma_dot / G_FPS2
+            alpha_f = 1.0 - math.exp(-dt / N_BIAS_TAU_S)
+            target = _clamp(n_accel - n_kin, -N_BIAS_LIMIT_G, N_BIAS_LIMIT_G)
+            self._n_bias += alpha_f * (target - self._n_bias)
+        self._prev_gamma = gamma
+        return n_accel - self._n_bias
+
+    def _run_autotrim(self, c: ControlInputs, dt: float, stick: float) -> None:
+        if not self.autotrim_enabled:
+            self._set("fcs/pitch-trim-cmd-norm", self._native_pitch_trim)
+            return
+        state = self._last_state
+        demand = self._autotrim.update(AutotrimInputs(
+            dt=dt,
+            n_meas=self._path_normal_load_g(dt),
+            pitch_rate=_finite(self._get("velocities/q-aero-rad_sec")),
+            stick=stick,
+            manual_trim=_clamp(c.pitch_trim, -1.0, 1.0),
+            ias_kts=_finite(self._get("velocities/vc-kts")),
+            tas_kts=_finite(self._get("velocities/vtrue-kts")),
+            aoa_deg=wrap_angle_deg(self._get("aero/alpha-deg")),
+            aoa_limit_deg=self._tune["aoa_limit_soft_deg"],
+            bank_deg=wrap_angle_deg(self._get("attitude/phi-deg")),
+            pitch_deg=wrap_angle_deg(self._get("attitude/theta-deg")),
+            on_ground=state.on_ground,
+        ))
+        self._set("fcs/pitch-trim-cmd-norm", -demand)
+
+    def _apply_controls(self, c: ControlInputs, dt: float = 0.0) -> None:
         p = self._profile
         throttle = _clamp(c.throttle, 0.0, 1.0)
         cmd = p.afterburner_throttle_cmd if c.afterburner else throttle * p.mil_throttle_cmd
         yaw = _clamp(c.yaw, -1.0, 1.0)
         brakes = _clamp(c.brakes, 0.0, 1.0)
         ias = max(0.0, _finite(self._get("velocities/vc-kts"), self._last_state.ias_kts))
-        pitch_cmd = self._shape_pitch_command(_clamp(c.pitch, -1.0, 1.0), ias)
+        if c.autotrim is not None:
+            self._autotrim.enabled = bool(c.autotrim)
+        stick = _clamp(c.pitch, -1.0, 1.0)
+        if self.autotrim_enabled:
+            # Manual trim becomes a G-command bias in the autotrim loop, not a stick offset.
+            stick = _clamp(stick - c.pitch_trim, -1.0, 1.0)
+        pitch_cmd = self._shape_pitch_command(stick, ias)
+        if dt > 0.0:
+            self._run_autotrim(c, dt, stick)
         roll_cmd = self._shape_roll_command(_clamp(c.roll, -1.0, 1.0), ias)
+        if c.roll_hold is not None:
+            self._rollhold.enabled = bool(c.roll_hold)
+        hold_rate = self._rollhold.update(RollHoldInputs(
+            stick=_clamp(c.roll, -1.0, 1.0),
+            bank_deg=_finite(wrap_angle_deg(self._get("attitude/phi-deg"))),
+            roll_rate_dps=math.degrees(_finite(self._get("velocities/p-aero-rad_sec"))),
+            ias_kts=ias,
+            pitch_deg=_finite(wrap_angle_deg(self._get("attitude/theta-deg"))),
+            on_ground=self._last_state.on_ground,
+        ))
+        roll_cmd = _clamp(roll_cmd + hold_rate * ROLL_RATE_NORM_PER_RAD_S, -1.0, 1.0)
         self._set("fcs/elevator-cmd-norm", -pitch_cmd)
         self._set("fcs/aileron-cmd-norm", roll_cmd)
         self._set("fcs/rudder-cmd-norm", -yaw)
@@ -629,6 +758,22 @@ class FlightModel:
             return
         terrain_ft = f["position/terrain-elevation-asl-ft"]
         f["position/h-sl-ft"] = terrain_ft + min_agl / FT_TO_M
+
+    def _check_below_ground(self) -> None:
+        """Crash whenever the CG is below the ground surface.
+
+        This uses MSL height against the terrain function directly instead of JSBSim's
+        ``position/h-agl-ft``, so it still fires if JSBSim's own terrain elevation or AGL
+        is stale or wrong. A resting jet always has its CG above the surface (by
+        ``cg_height_m``) and the slow gear-up scrape is held above it by the clamp.
+        """
+        if self._crashed:
+            return
+        f = self._fdm
+        x, y = self._frame.to_local(f["position/lat-geod-deg"], f["position/long-gc-deg"])
+        height_m = f["position/h-sl-ft"] * FT_TO_M - self._terrain_at(x, y)
+        if height_m < BELOW_GROUND_MARGIN_M:
+            self._trigger_crash("terrain_strike")
 
     def _trigger_crash(self, reason: str) -> None:
         self._crashed = True
