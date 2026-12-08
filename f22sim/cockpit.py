@@ -17,14 +17,19 @@ from panda3d.core import (
 
 from .types import AircraftState
 
-# Distance from the pilot eye along the camera +Y view axis.
-COCKPIT_Y = 0.50
+# Pilot-camera space: larger Y = farther from the eye (cards use billboard +Y as depth).
+Y_MFD = 0.488
+Y_LABEL = 0.486
+Y_HUD = 0.492
+Y_GLARE = 0.500
+Y_PANEL = 0.522
+Y_STRUCTURE = 0.505
 
-PANEL = (0.07, 0.07, 0.08, 1.0)
-FRAME = (0.04, 0.04, 0.05, 1.0)
-RAIL = (0.40, 0.41, 0.44, 1.0)
-GLARE = (0.06, 0.06, 0.07, 1.0)
-KEY = (0.16, 0.18, 0.20, 1.0)
+PANEL = (0.06, 0.06, 0.07, 1.0)
+FRAME = (0.035, 0.036, 0.04, 1.0)
+RAIL = (0.20, 0.21, 0.23, 1.0)
+GLARE = (0.05, 0.05, 0.06, 1.0)
+KEY = (0.14, 0.16, 0.18, 1.0)
 GREEN = (20, 240, 60)
 GREEN_DIM = (15, 170, 45)
 HUD_TINT = (0.45, 0.55, 0.48, 0.15)
@@ -57,8 +62,10 @@ def _face_card(
     *,
     x: float = 0.0,
     z: float = 0.0,
-    y: float = COCKPIT_Y,
+    y: float = Y_MFD,
     alpha: bool = False,
+    depth_offset: int = 0,
+    draw_order: int = 22,
 ) -> NodePath:
     cm = CardMaker(name)
     cm.set_frame(-width * 0.5, width * 0.5, -height * 0.5, height * 0.5)
@@ -72,6 +79,10 @@ def _face_card(
     np_.set_shader_off(1)
     np_.set_depth_write(not alpha)
     np_.set_two_sided(True)
+    if depth_offset:
+        np_.set_depth_offset(depth_offset)
+    np_.set_bin("fixed", draw_order)
+    np_.set_depth_test(True)
     return np_
 
 
@@ -83,6 +94,7 @@ def _label3d(parent: NodePath, name: str, scale: float = 0.022) -> TextNode:
     np_.set_billboard_point_eye()
     np_.set_scale(scale)
     np_.set_light_off(1)
+    np_.set_depth_offset(-2)
     return tn
 
 
@@ -122,30 +134,50 @@ def _fill_rect(tex: _RamTexture, x0: int, y0: int, x1: int, y1: int, rgb: tuple[
     tex.rgba[ya:yb, xa:xb, 3] = 255
 
 
-def _draw_pfd(tex: _RamTexture, roll_deg: float, pitch_deg: float) -> None:
+def _draw_pfd(tex: _RamTexture, roll_deg: float, pitch_deg: float, ias: float, alt_ft: float) -> None:
     _draw_mfd_bezel(tex)
     h, w = tex.height, tex.width
     cx, cy = w // 2, h // 2
-    horizon = int(cy - pitch_deg * (h / 65.0))
+    horizon = int(cy - pitch_deg * (h / 58.0))
     roll = math.radians(roll_deg)
     cos_r, sin_r = math.cos(roll), math.sin(roll)
-    for dy in range(-cy + 6, h - cy - 6):
+    for dy in range(-cy + 8, h - cy - 8):
         y = cy + dy
-        for dx in range(-cx + 6, w - cx - 6):
+        for dx in range(-cx + 8, w - cx - 8):
             x = cx + dx
             rx = int(dx * cos_r - dy * sin_r) + cx
             ry = int(dx * sin_r + dy * cos_r) + horizon
-            if 6 <= rx < w - 6 and 6 <= ry < h - 6:
+            if 8 <= rx < w - 8 and 8 <= ry < h - 8:
                 tex.rgba[y, x, :3] = (28, 70, 130) if ry < horizon else (98, 74, 44)
                 tex.rgba[y, x, 3] = 255
     _line(tex, 8, horizon, w - 8, horizon, GREEN)
+    for step in range(-40, 50, 10):
+        if step == 0:
+            continue
+        z = horizon - int(step * (h / 58.0))
+        if 12 < z < h - 12:
+            half = 18 if step % 20 == 0 else 10
+            _line(tex, cx - half, z, cx + half, z, GREEN_DIM)
+    # aircraft symbol
+    _line(tex, cx - 16, cy, cx - 4, cy + 8, GREEN)
+    _line(tex, cx - 4, cy + 8, cx + 4, cy + 8, GREEN)
+    _line(tex, cx + 4, cy + 8, cx + 16, cy, GREEN)
+    _line(tex, cx, cy + 8, cx, cy - 14, GREEN)
+    # speed / altitude tapes
+    _fill_rect(tex, 10, 10, 42, h - 10, (10, 12, 14))
+    _fill_rect(tex, w - 42, 10, w - 10, h - 10, (10, 12, 14))
+    for i, ch in enumerate(f"{ias:3.0f}"):
+        _fill_rect(tex, 14 + i * 7, 14, 19 + i * 7, 26, GREEN)
+    s_alt = f"{alt_ft:5.0f}"
+    for i, _ in enumerate(s_alt):
+        _fill_rect(tex, w - 40 + i * 6, 14, w - 35 + i * 6, 26, GREEN_DIM)
 
 
 def _draw_radar(tex: _RamTexture, heading_deg: float) -> None:
     _draw_mfd_bezel(tex)
     h, w = tex.height, tex.width
-    cx, cy = w // 2, h // 2 + 4
-    radius = min(cx, cy) - 22
+    cx, cy = w // 2, h // 2 + 2
+    radius = min(cx, cy) - 24
     for r in (radius, int(radius * 0.66), int(radius * 0.33)):
         for i in range(56):
             a0 = 2 * math.pi * i / 56
@@ -169,15 +201,19 @@ def _draw_radar(tex: _RamTexture, heading_deg: float) -> None:
 
 def _draw_stores(tex: _RamTexture) -> None:
     _draw_mfd_bezel(tex)
-    w = tex.width
-    cx, cy = w // 2, tex.height // 2 + 4
-    body = [
-        (cx, cy + 72), (cx + 16, cy + 42), (cx + 52, cy + 12), (cx + 68, cy - 18),
-        (cx + 48, cy - 52), (cx, cy - 72), (cx - 48, cy - 52), (cx - 68, cy - 18),
-        (cx - 52, cy + 12), (cx - 16, cy + 42),
+    w, h = tex.width, tex.height
+    cx, cy = w // 2, h // 2 + 8
+    # F-22 planform (wide fuselage, swept wings, twin canted tails)
+    pts = [
+        (cx, cy + 66), (cx + 10, cy + 48), (cx + 22, cy + 18), (cx + 62, cy - 4),
+        (cx + 78, cy - 22), (cx + 48, cy - 40), (cx + 22, cy - 52), (cx, cy - 62),
+        (cx - 22, cy - 52), (cx - 48, cy - 40), (cx - 78, cy - 22), (cx - 62, cy - 4),
+        (cx - 22, cy + 18), (cx - 10, cy + 48),
     ]
-    for i in range(len(body)):
-        _line(tex, body[i][0], body[i][1], body[(i + 1) % len(body)][0], body[(i + 1) % len(body)][1], GREEN_DIM)
+    for i in range(len(pts)):
+        _line(tex, pts[i][0], pts[i][1], pts[(i + 1) % len(pts)][0], pts[(i + 1) % len(pts)][1], GREEN_DIM)
+    _line(tex, cx - 14, cy - 48, cx - 6, cy - 66, GREEN_DIM)
+    _line(tex, cx + 14, cy - 48, cx + 6, cy - 66, GREEN_DIM)
 
 
 def _draw_minimap(tex: _RamTexture, heading_deg: float) -> None:
@@ -199,8 +235,9 @@ class CockpitInterior:
     """Pilot-view cockpit shell and live instrument textures."""
 
     REQUIRED_PARTS = (
-        "bow_top", "rail_l", "rail_r", "hud_glass", "hud_frame",
-        "glareshield", "mfd_l", "mfd_c", "mfd_r", "ufc_display",
+        "bow_top", "bow_side_l", "bow_side_r", "rail_l", "rail_r",
+        "hud_glass", "hud_frame", "glareshield", "ufc_keys", "ufc_display",
+        "mfd_l", "mfd_c", "mfd_r", "panel_base", "minimap_overlay",
     )
 
     def __init__(self, base: Any, camera: NodePath) -> None:
@@ -208,6 +245,7 @@ class CockpitInterior:
         self.parts: dict[str, NodePath] = {}
         self.root = camera.attach_new_node("cockpit_interior")
         self.root.set_bin("fixed", 40)
+        self.root.set_color_scale_off(1)
         self._active = False
         self._mfd_l = _RamTexture(256, 256)
         self._mfd_c = _RamTexture(320, 320)
@@ -222,7 +260,7 @@ class CockpitInterior:
         self._stores_text = _label3d(self.root, "stores_hud", scale=0.017)
         self._stores_text_np = NodePath.any_path(self._stores_text)
         self._stores_text.set_align(TextNode.ALeft)
-        self._ufc_text = _label3d(self.root, "ufc_disp_text", scale=0.016)
+        self._ufc_text = _label3d(self.root, "ufc_disp_text", scale=0.015)
         self._ufc_text_np = NodePath.any_path(self._ufc_text)
         self._pos_labels()
         self.root.hide()
@@ -232,56 +270,90 @@ class CockpitInterior:
         return np_
 
     def _pos_labels(self) -> None:
-        self._pfd_text_np.set_pos(-0.29, COCKPIT_Y + 0.002, -0.08)
-        self._stores_text_np.set_pos(0.22, COCKPIT_Y + 0.002, -0.10)
-        self._ufc_text_np.set_pos(0.13, COCKPIT_Y + 0.002, -0.055)
+        self._pfd_text_np.set_pos(-0.29, Y_LABEL, -0.02)
+        self._stores_text_np.set_pos(0.20, Y_LABEL, -0.04)
+        self._ufc_text_np.set_pos(-0.16, Y_LABEL, 0.028)
 
     def _build_overlay_minimap(self) -> None:
         cm = CardMaker("minimap_overlay")
         cm.set_frame(-0.5, 0.5, -0.5, 0.5)
         self._minimap_overlay = self.base.aspect2d.attach_new_node(cm.generate())
         self._minimap_overlay.set_texture(self._minimap.tex)
-        self._minimap_overlay.set_pos(0.74, 0, 0.58)
-        self._minimap_overlay.set_scale(0.16)
+        self._minimap_overlay.set_pos(0.94, 0, 0.86)
+        self._minimap_overlay.set_scale(0.11)
         self._minimap_caption = self.base.aspect2d.attach_new_node(TextNode("minimap_cap"))
         tn = self._minimap_caption.node()
         tn.set_align(TextNode.ACenter)
         tn.set_text_color(0.1, 0.85, 0.28, 1.0)
         tn.set_text("")
-        self._minimap_caption.set_scale(0.032)
-        self._minimap_caption.set_pos(0.74, 0, 0.47)
+        self._minimap_caption.set_scale(0.03)
+        self._minimap_caption.set_pos(0.94, 0, 0.74)
+        self._register("minimap_overlay", self._minimap_overlay)
         self._minimap_overlay.hide()
         self._minimap_caption.hide()
 
     def _build_shell(self) -> None:
-        y = COCKPIT_Y
-        self._register("bow_top", _face_card(self.root, "bow_top", 0.88, 0.065, FRAME, z=0.17, y=y))
-        self._register("rail_l", _face_card(self.root, "rail_l", 0.11, 0.44, RAIL, x=-0.43, z=0.02, y=y))
-        self._register("rail_r", _face_card(self.root, "rail_r", 0.11, 0.44, RAIL, x=0.43, z=0.02, y=y))
-        self._register("hud_glass", _face_card(self.root, "hud_glass", 0.28, 0.14, HUD_TINT, z=0.08, y=y, alpha=True))
+        self._register("bow_top", _face_card(
+            self.root, "bow_top", 0.44, 0.010, FRAME, z=0.20, y=Y_STRUCTURE, draw_order=14,
+        ))
+        self._register("bow_side_l", _face_card(
+            self.root, "bow_side_l", 0.028, 0.11, FRAME, x=-0.26, z=0.155, y=Y_STRUCTURE, draw_order=14,
+        ))
+        self._register("bow_side_r", _face_card(
+            self.root, "bow_side_r", 0.028, 0.11, FRAME, x=0.26, z=0.155, y=Y_STRUCTURE, draw_order=14,
+        ))
+        self._register("rail_l", _face_card(
+            self.root, "rail_l", 0.07, 0.32, RAIL, x=-0.39, z=-0.03, y=Y_MFD, draw_order=24,
+        ))
+        self._register("rail_r", _face_card(
+            self.root, "rail_r", 0.07, 0.32, RAIL, x=0.39, z=-0.03, y=Y_MFD, draw_order=24,
+        ))
+        self._register("hud_glass", _face_card(
+            self.root, "hud_glass", 0.28, 0.14, HUD_TINT, z=0.09, y=Y_HUD, alpha=True, draw_order=20,
+        ))
         frame = self.root.attach_new_node("hud_frame")
-        _face_card(frame, "hf_t", 0.30, 0.008, FRAME, z=0.15, y=y)
-        _face_card(frame, "hf_b", 0.30, 0.008, FRAME, z=0.01, y=y)
-        _face_card(frame, "hf_l", 0.008, 0.14, FRAME, x=-0.15, z=0.08, y=y)
-        _face_card(frame, "hf_r", 0.008, 0.14, FRAME, x=0.15, z=0.08, y=y)
+        _face_card(frame, "hf_t", 0.30, 0.008, FRAME, z=0.16, y=Y_HUD, draw_order=20)
+        _face_card(frame, "hf_b", 0.30, 0.008, FRAME, z=0.02, y=Y_HUD, draw_order=20)
+        _face_card(frame, "hf_l", 0.008, 0.14, FRAME, x=-0.15, z=0.09, y=Y_HUD, draw_order=20)
+        _face_card(frame, "hf_r", 0.008, 0.14, FRAME, x=0.15, z=0.09, y=Y_HUD, draw_order=20)
         self._register("hud_frame", frame)
-        self._register("glareshield", _face_card(self.root, "glare", 0.72, 0.06, GLARE, z=-0.02, y=y))
+        self._register("glareshield", _face_card(
+            self.root, "glare", 0.36, 0.012, GLARE, z=0.028, y=Y_GLARE, draw_order=18,
+        ))
+        ufc = self.root.attach_new_node("ufc_keys")
         for row in range(3):
             for col in range(5):
                 _face_card(
-                    self.root, f"ufc_k{row}_{col}", 0.032, 0.026, KEY,
-                    x=-0.11 + col * 0.036, z=-0.08 - row * 0.03, y=y,
+                    ufc, f"ufc_k{row}_{col}", 0.028, 0.022, KEY,
+                    x=-0.30 + col * 0.031, z=0.026 - row * 0.025, y=Y_MFD,
+                    depth_offset=-3, draw_order=30,
                 )
-        self._register(
-            "ufc_display",
-            _face_card(self.root, "ufc_disp", 0.24, 0.075, (0.03, 0.04, 0.03, 1.0), x=0.13, z=-0.065, y=y),
+        self._register("ufc_keys", ufc)
+        self._register("ufc_display", _face_card(
+            self.root, "ufc_disp", 0.20, 0.055, (0.03, 0.04, 0.03, 1.0),
+            x=-0.16, z=0.028, y=Y_MFD, depth_offset=-3, draw_order=30,
+        ))
+        self._register("mfd_l", self._tex_face(
+            "mfd_l", self._mfd_l.tex, 0.28, 0.30, x=-0.30, z=-0.038, y=Y_MFD,
+            depth_offset=-4, draw_order=32,
+        ))
+        self._register("mfd_c", self._tex_face(
+            "mfd_c", self._mfd_c.tex, 0.34, 0.32, x=0.0, z=-0.042, y=Y_MFD,
+            depth_offset=-4, draw_order=32,
+        ))
+        self._register("mfd_r", self._tex_face(
+            "mfd_r", self._mfd_r.tex, 0.28, 0.30, x=0.30, z=-0.038, y=Y_MFD,
+            depth_offset=-4, draw_order=32,
+        ))
+        self._tex_face("aux_l", self._aux_l.tex, 0.11, 0.05, x=-0.33, z=0.05, y=Y_STRUCTURE, draw_order=18)
+        self._tex_face("aux_r", self._aux_r.tex, 0.11, 0.05, x=0.33, z=0.05, y=Y_STRUCTURE, draw_order=18)
+        panel = _face_card(
+            self.root, "panel_base", 0.96, 0.14, PANEL, z=-0.19, y=Y_PANEL, draw_order=6,
+            depth_offset=2,
         )
-        self._register("mfd_l", self._tex_face("mfd_l", self._mfd_l.tex, 0.27, 0.30, x=-0.30, z=-0.14, y=y))
-        self._register("mfd_c", self._tex_face("mfd_c", self._mfd_c.tex, 0.34, 0.34, x=0.0, z=-0.15, y=y))
-        self._register("mfd_r", self._tex_face("mfd_r", self._mfd_r.tex, 0.27, 0.30, x=0.30, z=-0.14, y=y))
-        self._register("aux_l", self._tex_face("aux_l", self._aux_l.tex, 0.11, 0.055, x=-0.33, z=0.03, y=y))
-        self._register("aux_r", self._tex_face("aux_r", self._aux_r.tex, 0.11, 0.055, x=0.33, z=0.03, y=y))
-        self._register("panel_base", _face_card(self.root, "panel_base", 0.92, 0.28, PANEL, z=-0.19, y=y - 0.01))
+        panel.set_depth_write(False)
+        panel.set_depth_test(False)
+        self._register("panel_base", panel)
 
     def _tex_face(self, name: str, texture: Texture, w: float, h: float, **kwargs) -> NodePath:
         np_ = _face_card(self.root, name, w, h, (1, 1, 1, 1), **kwargs)
@@ -308,7 +380,7 @@ class CockpitInterior:
             return
         info = info or {}
         alt_ft = state.alt_msl_m * M_TO_FT
-        _draw_pfd(self._mfd_l, state.roll_deg, state.pitch_deg)
+        _draw_pfd(self._mfd_l, state.roll_deg, state.pitch_deg, state.ias_kts, alt_ft)
         _draw_radar(self._mfd_c, state.heading_deg)
         _draw_stores(self._mfd_r)
         gs_kts = state.tas_mps * 1.94384 if state.tas_mps > 0 else state.ias_kts

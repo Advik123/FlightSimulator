@@ -12,7 +12,7 @@ from tests.conftest import ROOT
 SCRIPT = """
 from f22sim.app import SimApp
 from f22sim.camera import COCKPIT_HFOV_DEG, COCKPIT_VFOV_DEG
-from f22sim.cockpit_projection import assert_parts_in_view
+from f22sim.cockpit_projection import assert_mfd_pixels_not_occluded, assert_parts_in_view
 from f22sim.config import load_config
 
 cfg = load_config('config.toml')
@@ -21,13 +21,16 @@ cfg['model']['glb_path'] = '__GLB_PATH__'
 cfg.setdefault('camera', {})['default_view'] = 'cockpit'
 app = SimApp(cfg, offscreen=True)
 chase_fov = app.camera_rig.chase_fov
-for _ in range(20):
+for _ in range(30):
     app.advance(1 / 60)
 assert app.camera_rig.mode == 'cockpit'
 h, v = app.camLens.get_fov()
 assert abs(h - COCKPIT_HFOV_DEG) < 0.5 and abs(v - COCKPIT_VFOV_DEG) < 0.5
 parts = {k: app.cockpit.parts[k] for k in app.cockpit.REQUIRED_PARTS}
-assert_parts_in_view(app, parts, margin=0.03)
+assert_parts_in_view(app, parts, margin=0.02)
+for _ in range(3):
+    app.advance(1 / 60)
+assert_mfd_pixels_not_occluded(app, app.cockpit)
 app.camera_rig.set_mode('chase')
 restored = tuple(float(x) for x in app.camLens.get_fov())
 assert abs(restored[0] - chase_fov[0]) < 0.5 and abs(restored[1] - chase_fov[1]) < 0.5
@@ -48,7 +51,7 @@ def test_cockpit_view_projection_and_fov_headless():
         text=True,
         timeout=180,
     )
-    assert "COCKPIT_VIEW_OK" in out.stdout, out.stdout[-800:] + out.stderr[-1600:]
+    assert "COCKPIT_VIEW_OK" in out.stdout, out.stdout[-800:] + out.stderr[-2000:]
 
 
 def test_config_default_view_validation():
