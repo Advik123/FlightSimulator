@@ -26,10 +26,15 @@ behind the same interface (see [Terrain](#terrain-flat-placeholder)).
 | R | Reset to start |
 | C | Cycle camera: chase / cockpit / orbit |
 | H | Toggle HUD |
+| F12 | Screenshot to `screenshots/` |
 | Esc | Quit |
 
 Joystick / gamepad is supported (`[input] joystick = true`).
 Orbit camera: drag with the left mouse button, mouse wheel zooms.
+Cockpit view: procedural canopy frame, glareshield/UFC, three MFDs with live attitude and
+navigation data; hold **right mouse** for limited head movement. External jet mesh is hidden.
+Start in cockpit: `python main.py --view cockpit` or `[camera] default_view = "cockpit"`.
+Headless capture: `xvfb-run -a python main.py --view cockpit --screenshot`.
 
 ## Configuration (`config.toml`)
 
@@ -44,6 +49,7 @@ All keys are optional; missing ones use defaults.
 | `[flight]` | `jsbsim_model` (`"f16"` default, or `"f22"` legacy), `rate_hz` |
 | `[input]` | `joystick`, `mouse_flight` |
 | `[model]` | `glb_path` |
+| `[camera]` | `default_view` (`chase`, `cockpit`, or `orbit`) |
 
 With `on_runway = false` you start airborne at `alt_msl_m` (1500 m) doing `speed_kts` (250).
 With `on_runway = true` you start at the 04R threshold position, resting on the gear at

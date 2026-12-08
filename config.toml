@@ -74,3 +74,7 @@ trim_rate = 0.35                    # [ ] / Home End pitch trim slew
 
 [model]
 glb_path = "F-22 Model/F22_Raptor_v3.glb"
+
+[camera]
+# chase | cockpit | orbit — also overridable with: python main.py --view cockpit
+default_view = "chase"

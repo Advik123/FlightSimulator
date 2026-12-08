@@ -20,7 +20,8 @@ from f22sim.shaders.material import DEFAULT_FOG, DEFAULT_HORIZON, flag, fnum, rg
 
 from f22sim import fallbacks
 from f22sim.attitude import jsbsim_to_pose_quat
-from f22sim.camera import CameraRig
+from f22sim.camera import CameraRig, MODES as CAMERA_MODES
+from f22sim.cockpit import CockpitInterior, save_screenshot
 from f22sim.config import load_config
 from f22sim.model import load_aircraft
 from f22sim.terrain import create_terrain
@@ -72,7 +73,15 @@ class SimApp(ShowBase):
         self.terrain = create_terrain(self, self.sim_config)
         self._build_environment()
         self._build_subsystems()
-        self.camera_rig = CameraRig(self, self.aircraft, hide_canopy_in_cockpit=True)
+        cam_cfg = self.sim_config.get("camera") or {}
+        default_view = str(cam_cfg.get("default_view", "chase"))
+        if default_view not in CAMERA_MODES:
+            default_view = "chase"
+        self.camera_rig = CameraRig(
+            self, self.aircraft, mode=default_view, hide_canopy_in_cockpit=True, default_mode=default_view,
+        )
+        self.cockpit = CockpitInterior(self, self.camera)
+        self.camera_rig.attach_cockpit(self.cockpit)
         self.hud_info: dict[str, Any] = {}
         self._reset_flight()
         self._pose_aircraft()
@@ -228,6 +237,11 @@ class SimApp(ShowBase):
             return
         if self.input.camera_mode_toggle_requested():
             self.camera_rig.cycle_mode()
+        shot = getattr(self.input, "screenshot_requested", None)
+        if shot is not None and shot():
+            path = save_screenshot(self)
+            if path:
+                log.info("Saved screenshot %s", path)
         if self.hud is not None and getattr(self.input, "hud_toggle_requested", lambda: False)():
             self.hud.set_visible(not self.hud.visible)
         self.paused = bool(controls.paused)
@@ -260,6 +274,7 @@ class SimApp(ShowBase):
         self._update_contact_shadow()
         self.terrain.update(Point3(self.camera.get_pos(self.render)))
         if self.hud is not None:
+            self.hud.set_layout("cockpit" if self.camera_rig.mode == "cockpit" else "external")
             self.hud_info = {
                 "fps": self.clock.get_average_frame_rate(),
                 "model_name": getattr(self.flight, "model_name_used", ""),
@@ -272,6 +287,8 @@ class SimApp(ShowBase):
                 "pitch_trim": float(controls.pitch_trim),
             }
             self.hud.update(self.state, self.hud_info)
+        if self.camera_rig.mode == "cockpit":
+            self.cockpit.update(self.state, self.hud_info)
 
     def _build_contact_shadow(self) -> None:
         """A soft oval under the jet on the ground. Hidden once it is airborne."""
@@ -315,6 +332,9 @@ class SimApp(ShowBase):
     def _update_contact_shadow(self) -> None:
         card = getattr(self, "contact_shadow", None)
         if card is None:
+            return
+        if getattr(self.camera_rig, "mode", "chase") == "cockpit":
+            card.hide()
             return
         agl = float(getattr(self.state, "alt_agl_m", 0.0) or 0.0)
         if agl > 40.0:

@@ -54,6 +54,7 @@ class Hud:
         self.root: NodePath = base.aspect2d.attachNewNode("hud")
         self._text_cache: dict[int, str] = {}
         self._visible = True
+        self._layout = "external"
 
         self._build_static()
         self.ladder_root = self.root.attachNewNode("ladder_root")
@@ -231,6 +232,19 @@ class Hud:
         self._attach(s, self._tape_geom)
 
     # ----------------------------------------------------------------- public
+    def set_layout(self, layout: str) -> None:
+        """``external`` = full-screen HUD; ``cockpit`` = scaled into the combiner region."""
+        layout = "cockpit" if layout == "cockpit" else "external"
+        if layout == self._layout:
+            return
+        self._layout = layout
+        if layout == "cockpit":
+            self.root.set_scale(0.58)
+            self.root.set_pos(0, 0, 0.1)
+        else:
+            self.root.set_scale(1.0)
+            self.root.set_pos(0, 0, 0)
+
     def set_visible(self, visible: bool) -> None:
         """Show or hide the whole HUD."""
         self._visible = bool(visible)
@@ -300,4 +314,5 @@ class Hud:
         for k in ("model_name", "camera", "location"):
             if info.get(k):
                 parts.append(str(info[k]))
+        parts.append("C=camera  H=HUD  F12=shot")
         self._set(self.infoline, "  |  ".join(parts))

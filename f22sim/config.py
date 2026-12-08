@@ -42,6 +42,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "flight": {"jsbsim_model": "f16", "rate_hz": 120},
     "input": {"joystick": True, "mouse_flight": False},
     "model": {"glb_path": "F-22 Model/F22_Raptor_v3.glb"},
+    "camera": {"default_view": "chase"},
 }
 
 
@@ -77,6 +78,10 @@ def validate_config(cfg: dict) -> dict:
     _require_number(cfg, "graphics", "height", 240, 16384)
     _require_number(cfg, "terrain", "flat_elevation_m", -500.0, 9000.0)
     _require_number(cfg, "flight", "rate_hz", 10, 1000)
+    view = str((cfg.get("camera") or {}).get("default_view", "chase"))
+    if view not in ("chase", "cockpit", "orbit"):
+        raise ValueError(f"config [camera] default_view={view!r} must be chase, cockpit, or orbit")
+    cfg.setdefault("camera", {})["default_view"] = view
     return cfg
 
 

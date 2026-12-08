@@ -154,8 +154,10 @@ class KeyboardInput:
         self._gear = True
         self._speedbrake = 0.0
         self._paused = False
-        self._flags = {"camera": False, "hud": False, "quit": False, "reset": False}
-        for key, flag in (("c", "camera"), ("h", "hud"), ("escape", "quit"), ("r", "reset")):
+        self._flags = {"camera": False, "hud": False, "screenshot": False, "quit": False, "reset": False}
+        for key, flag in (
+            ("c", "camera"), ("h", "hud"), ("f12", "screenshot"), ("escape", "quit"), ("r", "reset"),
+        ):
             base.accept(key, self._set_flag, [flag])
         base.accept("p", self._toggle_pause)
         base.accept("g", self._toggle_gear)
@@ -204,6 +206,9 @@ class KeyboardInput:
 
     def hud_toggle_requested(self) -> bool:
         return self._consume("hud")
+
+    def screenshot_requested(self) -> bool:
+        return self._consume("screenshot")
 
     def quit_requested(self) -> bool:
         return self._flags["quit"]

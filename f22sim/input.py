@@ -16,6 +16,7 @@ P               pause toggle
 R               reset (one-shot)
 C               camera toggle (one-shot)
 H               HUD toggle (one-shot)
+F12             screenshot (screenshots/)
 Esc             quit
 """
 from __future__ import annotations
@@ -130,6 +131,7 @@ class InputManager:
         self._reset = False
         self._camera_toggle = False
         self._hud_toggle = False
+        self._screenshot = False
         self._quit = False
 
         self._device: Any = None
@@ -150,6 +152,7 @@ class InputManager:
             ("r", self.request_reset),
             ("c", self.request_camera_toggle),
             ("h", self.request_hud_toggle),
+            ("f12", self.request_screenshot),
             ("escape", self.request_quit),
         ):
             accept(key, handler)
@@ -181,6 +184,7 @@ class InputManager:
         self._reset = False
         self._camera_toggle = False
         self._hud_toggle = False
+        self._screenshot = False
         self._prev_buttons.clear()
 
     def toggle_afterburner(self) -> None:
@@ -211,6 +215,10 @@ class InputManager:
         """Latch a one-shot HUD toggle request."""
         self._hud_toggle = True
 
+    def request_screenshot(self) -> None:
+        """Latch a one-shot screenshot request."""
+        self._screenshot = True
+
     def request_quit(self) -> None:
         """Latch a quit request."""
         self._quit = True
@@ -223,6 +231,11 @@ class InputManager:
     def hud_toggle_requested(self) -> bool:
         """Return True once per HUD-toggle press."""
         value, self._hud_toggle = self._hud_toggle, False
+        return value
+
+    def screenshot_requested(self) -> bool:
+        """Return True once per screenshot key press."""
+        value, self._screenshot = self._screenshot, False
         return value
 
     def quit_requested(self) -> bool:

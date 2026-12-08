@@ -7,6 +7,7 @@ pitch_deg`` are read, so any duck-typed object works in tests.
 from __future__ import annotations
 
 import math
+from typing import Any
 
 from panda3d.core import MouseButton, NodePath, Point3, Vec3
 
@@ -46,13 +47,17 @@ class CameraRig:
     """Owns ``base.camera`` and positions it according to the active mode."""
 
     def __init__(self, base, aircraft_root: NodePath, mode: str = "chase",
-                 hide_canopy_in_cockpit: bool = False) -> None:
+                 hide_canopy_in_cockpit: bool = False, default_mode: str | None = None) -> None:
         self.base = base
         self.aircraft_root = aircraft_root
         self.hide_canopy_in_cockpit = hide_canopy_in_cockpit
+        self._default_mode = default_mode if default_mode in MODES else "chase"
         self.cam: NodePath = base.camera
         self._cockpit_mount = aircraft_root.attach_new_node("CockpitMount")
         self._cockpit_mount.set_pos(COCKPIT_EYE)
+        self._cockpit_head_h = 0.0
+        self._cockpit_head_p = 0.0
+        self._cockpit: Any = None
         self._canopy = aircraft_root.find("**/Canopy")
         self._chase_pos = Point3(0, 0, 0)
         self._chase_ready = False
@@ -66,6 +71,11 @@ class CameraRig:
         self.mode = mode
         self.set_mode(mode)
 
+    def attach_cockpit(self, cockpit: Any) -> None:
+        """Bind a :class:`~f22sim.cockpit.CockpitInterior` for show/hide on mode changes."""
+        self._cockpit = cockpit
+        cockpit.set_active(self.mode == "cockpit")
+
     def set_mode(self, mode: str) -> None:
         """Switch camera mode; raises ``ValueError`` for unknown names."""
         if mode not in MODES:
@@ -74,6 +84,8 @@ class CameraRig:
         self._chase_ready = False
         self._chase_attitude_ready = False
         self._last_mouse = None
+        self._cockpit_head_h = 0.0
+        self._cockpit_head_p = 0.0
         if mode == "cockpit":
             self.cam.reparent_to(self._cockpit_mount)
             self.cam.set_pos_hpr(0, 0, 0, 0, 0, 0)
@@ -85,13 +97,25 @@ class CameraRig:
             self._set_near(NEAR_CHASE_M)
             if not self._canopy.is_empty():
                 self._canopy.show()
+        if self._cockpit is not None:
+            self._cockpit.set_active(mode == "cockpit")
+        self._set_exterior_visible(mode != "cockpit")
 
-    def reset(self, mode: str = "chase") -> None:
+    def _set_exterior_visible(self, visible: bool) -> None:
+        for child in self.aircraft_root.get_children():
+            if child.get_name() == "CockpitMount":
+                continue
+            if visible:
+                child.show()
+            else:
+                child.hide()
+
+    def reset(self, mode: str | None = None) -> None:
         """Restore the startup mode and orbit view, and re-snap to the aircraft."""
         self._orbit_heading = 150.0
         self._orbit_pitch = 15.0
         self._orbit_distance = 45.0
-        self.set_mode(mode)
+        self.set_mode(self._default_mode if mode is None else mode)
 
     def cycle_mode(self) -> str:
         """Advance to the next mode and return its name."""
@@ -134,7 +158,22 @@ class CameraRig:
         elif self.mode == "orbit":
             self._poll_mouse()
             self._update_orbit(pos)
-        # cockpit: camera is parented to the aircraft, nothing to do.
+        elif self.mode == "cockpit":
+            self._poll_cockpit_mouse()
+
+    def _poll_cockpit_mouse(self) -> None:
+        mw = getattr(self.base, "mouseWatcherNode", None)
+        if mw is None or not mw.has_mouse():
+            self._last_mouse = None
+            return
+        cur = (mw.get_mouse_x(), mw.get_mouse_y())
+        if mw.is_button_down(MouseButton.two()) and self._last_mouse is not None:
+            dx = cur[0] - self._last_mouse[0]
+            dy = cur[1] - self._last_mouse[1]
+            self._cockpit_head_h = max(-35.0, min(35.0, self._cockpit_head_h - dx * 90.0))
+            self._cockpit_head_p = max(-25.0, min(25.0, self._cockpit_head_p - dy * 70.0))
+        self.cam.set_hpr(self._cockpit_head_h, self._cockpit_head_p, 0)
+        self._last_mouse = cur
 
     def _smooth_attitude(self, dt: float, heading_deg: float, pitch_deg: float) -> tuple[float, float]:
         if not self._chase_attitude_ready:

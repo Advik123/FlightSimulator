@@ -51,6 +51,7 @@ model, set `jsbsim_model = "f22"` under `[flight]` in `config.toml`.
 | P | Pause |
 | R | Reset to start |
 | C | Cycle camera (chase / cockpit / orbit) |
+| F12 | Save screenshot to `screenshots/` |
 | H | Toggle HUD |
 | Esc | Quit |
 
