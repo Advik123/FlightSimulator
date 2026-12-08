@@ -24,11 +24,15 @@ import math
 CORRECTION_TAU_S = 0.3   # smoothing of the P / rate-damping term when it is gated in or out
 
 AUTOTRIM_DEFAULTS: dict[str, float] = {
-    "autotrim_ki": 3.0,               # integrator gain, trim/(G*s) at the reference speed
+    "autotrim_ki": 1.5,               # integrator gain, trim/(G*s) at the reference speed
     "autotrim_kp": 0.40,              # proportional gain, trim/G
-    "autotrim_kq": 0.10,              # pitch-rate damping, trim/(rad/s)
+    "autotrim_kq": 0.30,              # pitch-rate damping, trim/(rad/s)
     "autotrim_ref_kts": 300.0,        # Ki is scaled by ref/TAS (G per trim falls with speed)
-    "autotrim_stick_deadband": 0.04,  # integrator holds above this pilot stick deflection
+    "autotrim_stick_deadband": 0.05,  # integrator holds above this pilot stick deflection
+    "autotrim_stick_release": 0.03,   # ...and resumes only below this (hysteresis, no chatter)
+    "autotrim_release_delay_s": 0.8,  # after release the airframe settles on its own first
+    "autotrim_release_fade_s": 2.0,   # then the loop fades in over this long
+    "autotrim_err_clip_g": 0.5,       # |load-factor error| used by the loop is limited to this
     "autotrim_min_ias_kts": 90.0,     # integrator frozen below this IAS
     "autotrim_full_ias_kts": 130.0,   # full integrator rate at/above this IAS
     "autotrim_trim_min": -0.60,       # anti-windup limits on the nose-up demand
@@ -72,12 +76,16 @@ class PitchAutotrim:
         self.output = 0.0
         self.n_error = 0.0
         self.status = "OFF"
+        self._stick_active = False
+        self._since_release = 1e9
 
     def reset(self, trim_up: float = 0.0) -> None:
         """Clear controller state; ``trim_up`` seeds the integrator (e.g. a solved trim)."""
         t = self.tune
         self.integrator = max(t["autotrim_trim_min"], min(t["autotrim_trim_max"], trim_up))
         self._correction = 0.0
+        self._stick_active = False
+        self._since_release = 1e9
         self.output = self.integrator
         self.n_error = 0.0
         self.status = "OFF" if not self.enabled else "HOLD"
@@ -116,13 +124,31 @@ class PitchAutotrim:
             self.status = "GND"
             return self.output
 
-        self.n_error = self.n_command(u.manual_trim, u.bank_deg) - u.n_meas
-        authority = self._speed_authority(u.ias_kts)
+        clip = t["autotrim_err_clip_g"]
+        self.n_error = max(-clip, min(clip, self.n_command(u.manual_trim, u.bank_deg) - u.n_meas))
+        speed_authority = self._speed_authority(u.ias_kts)
+
+        # Schmitt trigger on the stick, then a delay + fade so the loop never resumes with the
+        # load-factor error of the pilot's own, still decaying, manoeuvre.
+        if abs(u.stick) > t["autotrim_stick_deadband"]:
+            self._stick_active = True
+        elif abs(u.stick) < t["autotrim_stick_release"]:
+            self._stick_active = False
+        if self._stick_active:
+            self._since_release = 0.0
+        else:
+            self._since_release += u.dt
+        fade = max(0.0, min(1.0, (self._since_release - t["autotrim_release_delay_s"])
+                            / max(1e-3, t["autotrim_release_fade_s"])))
+        authority = speed_authority * fade
+
         reason = ""
-        if authority <= 0.0:
-            reason = "LOW"
-        elif abs(u.stick) > t["autotrim_stick_deadband"]:
+        if self._stick_active:
             reason = "STICK"
+        elif speed_authority <= 0.0:
+            reason = "LOW"
+        elif fade <= 0.0:
+            reason = "HOLD"
         elif u.aoa_deg > u.aoa_limit_deg:
             reason = "AOA"
         elif abs(u.pitch_deg) > t["autotrim_max_pitch_deg"]:
@@ -141,7 +167,7 @@ class PitchAutotrim:
             saturated_low = self.integrator <= lo and step < 0.0
             if not (saturated_high or saturated_low):
                 self.integrator = max(lo, min(hi, self.integrator + step))
-            self.status = reason or "ON"
+            self.status = reason or ("ON" if fade >= 1.0 else "HOLD")
         else:
             self.status = reason
 

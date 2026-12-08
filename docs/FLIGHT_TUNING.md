@@ -132,10 +132,12 @@ line shows `A/T ON|HOLD|STICK|AOA|LOW|GND|ATT|OFF`.
 | Key (`[flight]`) | Default | Description |
 |---|---|---|
 | `autotrim` | true | Enable the autotrim |
-| `autotrim_ki` | 3.0 | Integrator gain (trim per G*s at 300 kt TAS; scaled by 300/TAS) |
+| `autotrim_ki` | 1.5 | Integrator gain (trim per G*s at 300 kt TAS; scaled by 300/TAS) |
 | `autotrim_kp` | 0.40 | Proportional gain (smoothed, tau 0.3 s) |
-| `autotrim_kq` | 0.10 | Pitch-rate damping |
-| `autotrim_stick_deadband` | 0.04 | Integrator holds above this stick deflection |
+| `autotrim_kq` | 0.30 | Pitch-rate damping |
+| `autotrim_stick_deadband` / `autotrim_stick_release` | 0.05 / 0.03 | Stick Schmitt trigger: holds above the first, resumes below the second |
+| `autotrim_release_delay_s` / `autotrim_release_fade_s` | 0.8 / 2.0 | After release: loop off for the delay, then fades in |
+| `autotrim_err_clip_g` | 0.5 | Load-factor error seen by the loop is limited to this |
 | `autotrim_min_ias_kts` / `autotrim_full_ias_kts` | 90 / 130 | Low-speed freeze / full authority |
 | `autotrim_trim_min` / `autotrim_trim_max` | -0.6 / 0.6 | Anti-windup limits |
 | `autotrim_manual_g_per_trim` | 1.0 | G bias per unit manual trim |
@@ -166,3 +168,9 @@ Keys: `rollhold_gain`, `rollhold_max_rate_deg`, `rollhold_level_deg`, `rollhold_
 `FlightModel._check_below_ground` crashes (`terrain_strike`) whenever the CG is below the terrain surface, computed from
 MSL height and the terrain function directly rather than JSBSim's `position/h-agl-ft`. A failing terrain query now
 returns the last good height instead of making the ground follow the jet (which kept AGL constant and hid the impact).
+
+### Pull-and-release behaviour
+After the stick returns to centre the airframe's own pitch rate and G are still decaying, and that error is not a trim
+error. The loop therefore stays off for `autotrim_release_delay_s`, fades in over `autotrim_release_fade_s` (HUD
+`A/T STICK -> HOLD -> ON`, one transition each, with a stick Schmitt trigger), and sees at most +/-0.5 G of error.
+Ki was lowered 3.0 -> 1.5 and Kq raised 0.10 -> 0.30. `tests/test_pull_release.py` covers 160 kt to Mach 1.5.
