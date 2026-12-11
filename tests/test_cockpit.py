@@ -55,6 +55,14 @@ def test_layout_on_screen_and_non_overlapping(aspect):
         assert not r.overlaps(L.combiner), name
         assert not r.overlaps(L.minimap), name
     assert not L.combiner.overlaps(L.minimap)
+    # Cosmetic details: on screen, clear of the combiner, the MFDs, the UFC and the glareshield.
+    for name, r in (("annun_left", L.annun_left), ("annun_right", L.annun_right), ("aoa", L.aoa_indexer)):
+        assert r.inside(L.screen), name
+        assert not r.overlaps(L.combiner), name
+        for pn, p in panels.items():
+            assert not r.overlaps(p), (name, pn)
+    assert not L.annun_left.overlaps(L.annun_right)
+    assert not L.aoa_indexer.overlaps(L.minimap)
     assert not L.minimap.overlaps(L.top_bow) and not L.minimap.overlaps(L.mfd_right)
 
 

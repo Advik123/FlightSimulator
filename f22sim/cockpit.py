@@ -40,7 +40,13 @@ AMBER = (1.0, 0.75, 0.15, 1.0)
 RED = (1.0, 0.25, 0.2, 1.0)
 WHITE = (0.92, 0.95, 1.0, 1.0)
 DIM = (0.45, 0.6, 0.7, 1.0)
-GLASS_TINT = (0.55, 0.75, 0.8, 0.07)
+GLASS_TINT = (0.35, 0.95, 0.55, 0.055)
+GLASS_SHEEN = (0.55, 1.0, 0.7, 0.10)
+GLASS_EDGE = (0.65, 1.0, 0.78, 0.65)
+METAL_DARK = (0.04, 0.045, 0.055, 1.0)
+METAL_MID = (0.10, 0.11, 0.13, 1.0)
+METAL_LIGHT = (0.24, 0.26, 0.30, 1.0)
+SEAM = (0.015, 0.018, 0.022, 1.0)
 
 # Nominal (k = 1) layout, aspect2d units.
 OPEN_Z = -0.22            # everything opaque is below this (top ~61 % stays open)
@@ -49,17 +55,24 @@ DASH_TOP_Z = -0.36
 COMBINER_HALF_W = 0.46
 COMBINER_Z = (OPEN_Z, 0.56)
 UFC_HALF_W = 0.34
-UFC_Z = (-0.60, -0.38)
-MFD_SIDE = (-0.88, -0.34, -0.97, -0.50)      # left MFD l, r, b, t (right is mirrored)
-MFD_CENTER = (-0.26, 0.26, -0.98, -0.62)
+UFC_Z = (-0.58, -0.38)
+MFD_SIDE = (-1.26, -0.60, -0.97, -0.44)      # left MFD l, r, b, t (right is mirrored)
+MFD_CENTER = (-0.33, 0.33, -0.99, -0.60)
+ANNUN_Z = (-0.425, -0.375)                   # caution / advisory strips on the dash top edge
+ANNUN_X = (-1.26, -0.60)                     # left strip (right is mirrored)
+AOA_X = (-COMBINER_HALF_W - 0.075, -COMBINER_HALF_W - 0.035)
+AOA_Z = (-0.19, 0.03)
+BEZEL_M = 0.03                               # bezel thickness around each MFD screen
 HUD_SCALE = 0.46
 BOW_THICKNESS = 0.07
 RAIL_TOP_W = 0.05
 RAIL_BOTTOM_W = 0.15
 MIN_FULL_ASPECT = 1.35    # narrower windows shrink the whole dash uniformly
 
-SIDE_W, SIDE_H = 0.54, 0.47
+SIDE_W, SIDE_H = 0.54, 0.47               # side MFD screen area (inside the bezel)
 CENTER_W, CENTER_H = 0.52, 0.36
+SIDE_OUT = (MFD_SIDE[1] - MFD_SIDE[0], MFD_SIDE[3] - MFD_SIDE[2])   # bezel outer size
+CENTER_OUT = (MFD_CENTER[1] - MFD_CENTER[0], MFD_CENTER[3] - MFD_CENTER[2])
 UFC_W, UFC_H = 2 * UFC_HALF_W, UFC_Z[1] - UFC_Z[0]
 
 
@@ -110,6 +123,9 @@ class CockpitLayout:
     rail_left: Rect         # bounding boxes of the side rails
     rail_right: Rect
     minimap: Rect           # reserved corner for a minimap / network overlay
+    annun_left: Rect        # caution / advisory lamp strips above the side MFDs
+    annun_right: Rect
+    aoa_indexer: Rect       # small AoA indexer beside the combiner
     hud_scale: float
     hud_z: float
 
@@ -145,6 +161,9 @@ def compute_layout(aspect: float) -> CockpitLayout:
         rail_left=Rect(-a, -a + RAIL_BOTTOM_W, tz(OPEN_Z), 1.0),
         rail_right=Rect(a - RAIL_BOTTOM_W, a, tz(OPEN_Z), 1.0),
         minimap=Rect(a - 0.55, a - 0.15, 0.55, 0.88),
+        annun_left=rect(ANNUN_X[0], ANNUN_X[1], *ANNUN_Z),
+        annun_right=rect(-ANNUN_X[1], -ANNUN_X[0], *ANNUN_Z),
+        aoa_indexer=rect(AOA_X[0], AOA_X[1], *AOA_Z),
         hud_scale=HUD_SCALE * k,
         hud_z=tz(0.0),
     )
@@ -204,6 +223,34 @@ def _poly(parent: NodePath, pts: Sequence[tuple[float, float]], color, name: str
     if color[3] < 1.0:
         np_.set_transparency(TransparencyAttrib.M_alpha)
     return np_
+
+
+def _poly_c(parent: NodePath, pts: Sequence[tuple[float, float]], colors: Sequence[tuple], name: str = "gpoly"):
+    """Convex polygon with a colour per vertex (cheap gradients)."""
+    if len(pts) < 3:
+        return None
+    vdata = GeomVertexData(name, GeomVertexFormat.get_v3c4(), Geom.UH_static)
+    vdata.set_num_rows(len(pts))
+    vw = GeomVertexWriter(vdata, "vertex")
+    cw = GeomVertexWriter(vdata, "color")
+    for (x, z), col in zip(pts, colors):
+        vw.add_data3(x, 0.0, z)
+        cw.add_data4(*col)
+    tris = GeomTriangles(Geom.UH_static)
+    for i in range(1, len(pts) - 1):
+        tris.add_vertices(0, i, i + 1)
+    geom = Geom(vdata)
+    geom.add_primitive(tris)
+    node = GeomNode(name)
+    node.add_geom(geom)
+    np_ = parent.attach_new_node(node)
+    if any(c[3] < 1.0 for c in colors):
+        np_.set_transparency(TransparencyAttrib.M_alpha)
+    return np_
+
+
+def _vgrad(parent: NodePath, r: Rect, top, bottom, name: str = "vgrad"):
+    return _poly_c(parent, [(r.l, r.b), (r.r, r.b), (r.r, r.t), (r.l, r.t)], [bottom, bottom, top, top], name)
 
 
 def _fill(parent: NodePath, r: Rect, color, name: str = "fill") -> NodePath | None:
@@ -331,6 +378,39 @@ class CockpitOverlay(DirectObject):
         if self.active and self._last is not None:
             self.update(*self._last)
 
+    def _bezel(self, p: NodePath, outer: Rect, screen: Rect) -> None:
+        """Dark metallic beveled bezel with OSB keys on the perimeter."""
+        _vgrad(p, outer, (0.17, 0.18, 0.21, 1.0), (0.05, 0.055, 0.07, 1.0), "bezel")
+        _lines(p, [[(outer.l, outer.b), (outer.l, outer.t), (outer.r, outer.t)]], (0.50, 0.54, 0.60, 1.0), 1.4,
+               "bevel_light")
+        _lines(p, [[(outer.l, outer.b), (outer.r, outer.b), (outer.r, outer.t)]], SEAM, 1.6, "bevel_dark")
+        rec = Rect(screen.l - 0.006, screen.r + 0.006, screen.b - 0.006, screen.t + 0.006)
+        _fill(p, rec, METAL_DARK, "recess")
+        _lines(p, [[(rec.l, rec.b), (rec.r, rec.b), (rec.r, rec.t)]], (0.3, 0.33, 0.38, 1.0), 1.0, "recess_light")
+        _fill(p, screen, SCREEN, "screen")
+        keys: list[Rect] = []
+        n = 5
+        mx_l, mx_r = screen.l - outer.l, outer.r - screen.r
+        mz_b, mz_t = screen.b - outer.b, outer.t - screen.t
+        for i in range(n):
+            f = (i + 0.5) / n
+            x = screen.l + f * screen.w
+            z = screen.b + f * screen.h
+            kw, kh = screen.w / n * 0.5, screen.h / n * 0.5
+            for mz, top in ((mz_t, True), (mz_b, False)):
+                th = mz * 0.55
+                if th >= 0.006:
+                    zc = outer.t - mz * 0.5 if top else outer.b + mz * 0.5
+                    keys.append(Rect(x - kw / 2, x + kw / 2, zc - th / 2, zc + th / 2))
+            for mx, left in ((mx_l, True), (mx_r, False)):
+                tw = mx * 0.55
+                if tw >= 0.006:
+                    xc = outer.l + mx * 0.5 if left else outer.r - mx * 0.5
+                    keys.append(Rect(xc - tw / 2, xc + tw / 2, z - kh / 2, z + kh / 2))
+        for kr in keys:
+            _vgrad(p, kr, (0.34, 0.36, 0.41, 1.0), (0.10, 0.11, 0.13, 1.0), "osb")
+        _lines(p, [_rect_outline(kr) for kr in keys], (0.02, 0.02, 0.03, 1.0), 1.0, "osb_outline")
+
     def _panel_root(self, name: str, parent: NodePath, r: Rect) -> NodePath:
         np_ = parent.attach_new_node(name)
         np_.set_pos(r.cx, 0, r.cz)
@@ -341,27 +421,100 @@ class CockpitOverlay(DirectObject):
     def _build_frame(self, c: NodePath, L: CockpitLayout) -> None:
         f = c.attach_new_node("canopy_frame")
         a, k = L.aspect, L.k
-        _fill(f, L.dash_panel, PANEL, "dash_panel")
-        # canopy bow
-        _fill(f, L.top_bow, FRAME, "bow")
-        _lines(f, [[(-a, 1.0 - BOW_THICKNESS), (a, 1.0 - BOW_THICKNESS)]], FRAME_EDGE, 1.5)
+        dp = L.dash_panel
+        # --- dashboard: layered vertical shading, coaming lip, panel seams
+        _vgrad(f, dp, (0.085, 0.095, 0.115, 1.0), (0.025, 0.03, 0.04, 1.0), "dash_panel")
+        lip = Rect(dp.l, dp.r, dp.t - 0.022 * k, dp.t)
+        _vgrad(f, lip, (0.20, 0.22, 0.26, 1.0), (0.09, 0.10, 0.12, 1.0), "coaming_lip")
+        _lines(f, [[(dp.l, dp.t), (dp.r, dp.t)]], (0.55, 0.60, 0.68, 1.0), 1.6, "coaming_highlight")
+        zl = dp.t - 0.024 * k
+        _lines(f, [[(dp.l, zl), (dp.r, zl)]], SEAM, 2.0, "coaming_shadow")
+        g = 0.014 * k
+        seams = [[(L.mfd_left.r + g, dp.b), (L.mfd_left.r + g, zl)],
+                 [(L.mfd_center.l - g, dp.b), (L.mfd_center.l - g, zl)],
+                 [(L.mfd_center.r + g, dp.b), (L.mfd_center.r + g, zl)],
+                 [(L.mfd_right.l - g, dp.b), (L.mfd_right.l - g, zl)],
+                 [(dp.l, L.mfd_left.b - g), (L.mfd_left.l - g, L.mfd_left.b - g), (L.mfd_left.l - g, zl)],
+                 [(dp.r, L.mfd_right.b - g), (L.mfd_right.r + g, L.mfd_right.b - g), (L.mfd_right.r + g, zl)]]
+        _lines(f, seams, SEAM, 1.2, "panel_seams")
+        # --- canopy top bow: thin in the middle, swelling toward the corners
+        n = 24
+        xs = [-a + 2 * a * i / n for i in range(n + 1)]
+        top = [(x, 1.0) for x in xs]
+        bot = [(x, 1.0 - BOW_THICKNESS * (0.55 + 0.45 * (x / a) ** 2)) for x in xs]
+        _poly_c(f, top + bot[::-1], [(0.20, 0.21, 0.24, 1.0)] * len(top) + [(0.09, 0.10, 0.12, 1.0)] * len(bot),
+                "bow")
+        _lines(f, [bot], FRAME_EDGE, 1.4, "bow_edge")
+        # --- side rails: tapered with a slightly bowed (outward) inner edge
         z0, z1 = L.open_z, 1.0
-        for s in (-1, 1):
-            outer, inner_top, inner_bot = s * a, s * (a - RAIL_TOP_W), s * (a - RAIL_BOTTOM_W)
-            _poly(f, [(outer, z0), (inner_bot, z0), (inner_top, z1), (outer, z1)], FRAME, "rail")
-            _lines(f, [[(inner_bot, z0), (inner_top, z1)]], FRAME_EDGE, 1.5)
-            # side shoulder between the rail foot and the glareshield
-            sill_x = s * L.glareshield.r
-            _poly(f, [(outer, z0), (inner_bot, z0), (sill_x, L.glareshield.b), (outer, L.glareshield.b)],
-                  FRAME, "shoulder")
+        m = 14
+        for s_ in (-1, 1):
+            outer = s_ * a
+            inner = []
+            for i in range(m + 1):
+                t = i / m
+                w = RAIL_BOTTOM_W + (RAIL_TOP_W - RAIL_BOTTOM_W) * (t ** 0.8) - 0.012 * math.sin(math.pi * t)
+                inner.append((s_ * (a - w), z0 + (z1 - z0) * t))
+            rail = [(outer, z0)] + inner + [(outer, z1)]
+            cols = [(0.05, 0.055, 0.065, 1.0)] + [(0.16, 0.17, 0.2, 1.0)] * (m + 1) + [(0.05, 0.055, 0.065, 1.0)]
+            _poly_c(f, rail, cols, "rail")
+            _lines(f, [inner], FRAME_EDGE, 1.4, "rail_edge")
+            _lines(f, [[(x + s_ * 0.008, z) for x, z in inner]], (0.04, 0.045, 0.055, 1.0), 1.2, "rail_shadow")
+            sill_x = s_ * L.glareshield.r
+            _poly_c(f, [(outer, z0), (inner[0][0], z0), (sill_x, L.glareshield.b), (outer, L.glareshield.b)],
+                    [(0.09, 0.10, 0.12, 1.0), (0.14, 0.15, 0.18, 1.0), (0.06, 0.065, 0.08, 1.0),
+                     (0.04, 0.045, 0.055, 1.0)], "shoulder")
+        self._build_annunciators(f, L)
+
+    def _build_annunciators(self, f: NodePath, L: CockpitLayout) -> None:
+        """Compact caution / advisory strips on the dash edge and an AoA indexer beside the combiner."""
+        lamps = (("MSTR CAUT", AMBER), ("FUEL", AMBER), ("HYD", DIM), ("ENG", DIM), ("OXY", DIM), ("GEAR", GREENT))
+        for r in (L.annun_left, L.annun_right):
+            _vgrad(f, r, METAL_LIGHT, METAL_DARK, "annun_housing")
+            _lines(f, [_rect_outline(r)], FRAME_EDGE, 1.0, "annun_outline")
+            cw = r.w / len(lamps)
+            for i, (label, col) in enumerate(lamps):
+                lamp = Rect(r.l + i * cw + cw * 0.08, r.l + (i + 1) * cw - cw * 0.08,
+                            r.b + r.h * 0.18, r.t - r.h * 0.18)
+                _fill(f, lamp, (col[0] * 0.28, col[1] * 0.28, col[2] * 0.28, 1.0), "lamp")
+                _Text(f, (lamp.cx, lamp.cz - 0.006 * L.k), 0.015 * L.k, (col[0], col[1], col[2], 0.8), text=label)
+        r = L.aoa_indexer
+        _vgrad(f, r, METAL_LIGHT, METAL_DARK, "aoa_housing")
+        _lines(f, [_rect_outline(r)], FRAME_EDGE, 1.0, "aoa_outline")
+        cx, h = r.cx, r.h
+        w2 = r.w * 0.32
+        up = [(cx - w2, r.t - 0.22 * h), (cx, r.t - 0.08 * h), (cx + w2, r.t - 0.22 * h)]
+        dn = [(cx - w2, r.b + 0.22 * h), (cx, r.b + 0.08 * h), (cx + w2, r.b + 0.22 * h)]
+        _lines(f, [up], (0.55, 0.38, 0.1, 1.0), 2.0, "aoa_fast")
+        _lines(f, [dn], (0.55, 0.15, 0.12, 1.0), 2.0, "aoa_slow")
+        _lines(f, [_circle(cx, r.cz, w2 * 0.8, 20)], GREENT, 2.0, "aoa_ok")
 
     def _build_combiner(self, c: NodePath, L: CockpitLayout) -> None:
         r = L.combiner
+        k = L.k
         g = c.attach_new_node("combiner")
         _fill(g, r, GLASS_TINT, "glass")
-        _lines(g, [_rect_outline(r)], (0.12, 0.13, 0.15, 1.0), 2.5, "combiner_edge")
-        # darker base rail where the glass meets the glareshield
-        _fill(g, Rect(r.l - 0.02 * L.k, r.r + 0.02 * L.k, r.b, r.b + 0.012), FRAME, "combiner_base")
+        _vgrad(g, r, (0.4, 1.0, 0.6, 0.0), (0.4, 1.0, 0.6, 0.07), "glass_gradient")
+        sw = r.w * 0.16
+        x0 = r.l + r.w * 0.18
+        sheen = [(x0, r.b), (x0 + sw, r.b), (x0 + sw + r.h * 0.25, r.t), (x0 + r.h * 0.25, r.t)]
+        sheen = [(min(max(x, r.l), r.r), z) for x, z in sheen]
+        _poly_c(g, sheen, [(*GLASS_SHEEN[:3], 0.0), (*GLASS_SHEEN[:3], 0.07), (*GLASS_SHEEN[:3], 0.0),
+                           (*GLASS_SHEEN[:3], 0.0)], "glass_sheen")
+        _lines(g, [_rect_outline(r)], GLASS_EDGE, 1.2, "combiner_edge")
+        _lines(g, [[(r.l + 0.004, r.t - 0.004), (r.r - 0.004, r.t - 0.004)]], (0.8, 1.0, 0.9, 0.35), 1.0,
+               "combiner_top_glint")
+        # heavy angled mounting struts at the base (outside the glass)
+        sh = 0.095 * k
+        for s_ in (-1, 1):
+            xo = r.l if s_ < 0 else r.r
+            pts = [(xo - s_ * 0.085 * k, r.b), (xo + s_ * 0.012 * k, r.b),
+                   (xo + s_ * 0.004 * k, r.b + sh), (xo - s_ * 0.004 * k, r.b + sh)]
+            _poly_c(g, pts, [METAL_DARK, METAL_MID, METAL_LIGHT, METAL_MID], "strut")
+            _lines(g, [pts + [pts[0]]], FRAME_EDGE, 1.2, "strut_edge")
+        _fill(g, Rect(r.l - 0.02 * k, r.r + 0.02 * k, r.b, r.b + 0.014 * k), METAL_DARK, "combiner_base")
+        _lines(g, [[(r.l - 0.02 * k, r.b + 0.014 * k), (r.r + 0.02 * k, r.b + 0.014 * k)]], FRAME_EDGE, 1.2,
+               "combiner_base_edge")
         self.panels["combiner"] = g
 
     def _build_glareshield(self, c: NodePath, L: CockpitLayout) -> None:
@@ -369,8 +522,14 @@ class CockpitOverlay(DirectObject):
         g = c.attach_new_node("glareshield")
         top_in = r.w * 0.34
         poly = [(-r.r, r.b), (r.r, r.b), (top_in, r.t), (-top_in, r.t)]
-        _poly(g, poly, FRAME, "glare")
-        _lines(g, [poly + [poly[0]]], FRAME_EDGE, 1.5)
+        dark, light = (0.05, 0.055, 0.07, 1.0), (0.17, 0.18, 0.21, 1.0)
+        _poly_c(g, poly, [dark, dark, light, light], "glare")
+        _lines(g, [[(-top_in, r.t), (top_in, r.t)]], (0.60, 0.65, 0.72, 1.0), 1.6, "glare_lip")
+        _lines(g, [[(-r.r, r.b), (-top_in, r.t)], [(r.r, r.b), (top_in, r.t)]], FRAME_EDGE, 1.2, "glare_sides")
+        zm = r.b + 0.55 * r.h
+        xm = r.r - (r.r - top_in) * 0.55
+        _lines(g, [[(-xm, zm), (xm, zm)]], SEAM, 1.0, "glare_seam")
+        _lines(g, [[(-r.r, r.b), (r.r, r.b)]], SEAM, 2.0, "glare_shadow")
         self.panels["glareshield"] = g
 
     # ------------------------------------------------------------------------ UFC
@@ -405,10 +564,8 @@ class CockpitOverlay(DirectObject):
     def _build_pfd(self, c: NodePath, L: CockpitLayout) -> None:
         p = self._panel_root("mfd_left", c, L.mfd_left)
         half = Rect(-SIDE_W / 2, SIDE_W / 2, -SIDE_H / 2, SIDE_H / 2)
-        _fill(p, half, BEZEL, "bezel")
         screen = Rect(half.l + 0.012, half.r - 0.012, half.b + 0.012, half.t - 0.012)
-        _fill(p, screen, SCREEN, "screen")
-        _lines(p, [_rect_outline(half)], FRAME_EDGE, 1.2)
+        self._bezel(p, Rect(-SIDE_OUT[0] / 2, SIDE_OUT[0] / 2, -SIDE_OUT[1] / 2, SIDE_OUT[1] / 2), screen)
         _Text(p, (screen.l + 0.015, screen.t - 0.035), 0.028, CYAN, TextNode.ALeft, "PFD")
         self._att_half = (0.16, 0.14)
         self._att_c = (0.0, 0.03)
@@ -474,10 +631,8 @@ class CockpitOverlay(DirectObject):
     def _build_tac(self, c: NodePath, L: CockpitLayout) -> None:
         p = self._panel_root("mfd_center", c, L.mfd_center)
         half = Rect(-CENTER_W / 2, CENTER_W / 2, -CENTER_H / 2, CENTER_H / 2)
-        _fill(p, half, BEZEL, "bezel")
         screen = Rect(half.l + 0.012, half.r - 0.012, half.b + 0.012, half.t - 0.012)
-        _fill(p, screen, SCREEN, "screen")
-        _lines(p, [_rect_outline(half)], FRAME_EDGE, 1.2)
+        self._bezel(p, Rect(-CENTER_OUT[0] / 2, CENTER_OUT[0] / 2, -CENTER_OUT[1] / 2, CENTER_OUT[1] / 2), screen)
         _Text(p, (screen.l + 0.015, screen.t - 0.03), 0.026, CYAN, TextNode.ALeft, "TAC  RDR")
         self._tac_c = (0.0, -0.005)
         self._tac_r = 0.125
@@ -534,10 +689,8 @@ class CockpitOverlay(DirectObject):
     def _build_status(self, c: NodePath, L: CockpitLayout) -> None:
         p = self._panel_root("mfd_right", c, L.mfd_right)
         half = Rect(-SIDE_W / 2, SIDE_W / 2, -SIDE_H / 2, SIDE_H / 2)
-        _fill(p, half, BEZEL, "bezel")
         screen = Rect(half.l + 0.012, half.r - 0.012, half.b + 0.012, half.t - 0.012)
-        _fill(p, screen, SCREEN, "screen")
-        _lines(p, [_rect_outline(half)], FRAME_EDGE, 1.2)
+        self._bezel(p, Rect(-SIDE_OUT[0] / 2, SIDE_OUT[0] / 2, -SIDE_OUT[1] / 2, SIDE_OUT[1] / 2), screen)
         _Text(p, (screen.l + 0.015, screen.t - 0.035), 0.028, CYAN, TextNode.ALeft, "STATUS / STORES")
         lx, rx = screen.l + 0.02, screen.r - 0.02
         rows = (("THR", 0.135), ("GEAR", 0.093), ("SPDBRK", 0.051), ("BRAKES", 0.009), ("TRIM", -0.033),
