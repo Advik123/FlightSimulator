@@ -14,9 +14,9 @@ from f22sim.attitude import angle_delta_deg, lerp_angle_deg
 
 MODES = ("chase", "cockpit", "orbit")
 
-CHASE_DISTANCE_M = 34.0
+CHASE_DISTANCE_M = 50.0
 CHASE_HEIGHT_M = 8.0
-CHASE_LOOK_AHEAD_M = 60.0
+CHASE_LOOK_AHEAD_M = 15.0
 CHASE_TAU_S = 0.18
 ATTITUDE_TAU_S = 0.12
 SNAP_DISTANCE_M = 250.0
@@ -56,6 +56,7 @@ class CameraRig:
         self._canopy = aircraft_root.find("**/Canopy")
         self._chase_pos = Point3(0, 0, 0)
         self._chase_ready = False
+        self._chase_offset = Vec3(0, 0, 0)
         self._chase_heading = 0.0
         self._chase_pitch = 0.0
         self._chase_attitude_ready = False
@@ -157,14 +158,18 @@ class CameraRig:
     def _update_chase(self, dt: float, pos: Point3, state) -> None:
         heading, pitch = self._smooth_attitude(dt, state.heading_deg, state.pitch_deg)
         fwd = forward_vector(heading, pitch * 0.5)
-        desired = pos - fwd * CHASE_DISTANCE_M + Vec3(0, 0, CHASE_HEIGHT_M)
-        if not self._chase_ready or (desired - self._chase_pos).length() > SNAP_DISTANCE_M:
-            self._chase_pos = Point3(desired)
+        # Smooth the camera *offset* from the aircraft, not its world position.
+        # Smoothing world position low-passes the per-frame stepping of the
+        # fixed-timestep physics, which makes the jet appear to wiggle on screen.
+        desired_off = -fwd * CHASE_DISTANCE_M + Vec3(0, 0, CHASE_HEIGHT_M)
+        if not self._chase_ready or (pos + desired_off - self._chase_pos).length() > SNAP_DISTANCE_M:
+            self._chase_offset = Vec3(desired_off)
             self._chase_ready = True
         else:
             a = smoothing_alpha(dt, CHASE_TAU_S)
-            self._chase_pos = self._chase_pos + (desired - self._chase_pos) * a
-        look_at = pos + forward_vector(heading, pitch) * CHASE_LOOK_AHEAD_M
+            self._chase_offset = self._chase_offset + (desired_off - self._chase_offset) * a
+        self._chase_pos = pos + self._chase_offset
+        look_at = pos + forward_vector(heading, pitch * 0.5) * CHASE_LOOK_AHEAD_M
         self.cam.set_pos(self._chase_pos)
         self.cam.look_at(look_at, Vec3(0, 0, 1))
 

@@ -76,7 +76,8 @@ def test_chase_smooths_then_converges(rig):
     start = rig.chase_position
     rig.update(0.016, make_state(x=100.0, heading=0.0))
     partial = rig.chase_position
-    assert start.x < partial.x < 100.0 - 1.0
+    # Camera tracks translation rigidly (no wiggle); smoothing applies to the offset.
+    assert partial.x == pytest.approx(start.x + 100.0, abs=1e-3)
     for _ in range(600):
         rig.update(0.016, make_state(x=100.0, heading=0.0))
     assert rig.chase_position.x == pytest.approx(100.0, abs=0.01)
