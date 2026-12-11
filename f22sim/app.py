@@ -53,7 +53,8 @@ def _build(what: str, factory: Callable[[], Any] | None, fallback: Callable[[], 
 class SimApp(ShowBase):
     """Flight simulator application."""
 
-    def __init__(self, config: dict | None = None, offscreen: bool = False) -> None:
+    def __init__(self, config: dict | None = None, offscreen: bool = False, view: str = "chase") -> None:
+        self.start_view = view
         self.sim_config = config if config is not None else load_config()
         gfx = self.sim_config["graphics"]
         loadPrcFileData("", f"win-size {int(gfx['width'])} {int(gfx['height'])}")
@@ -72,7 +73,9 @@ class SimApp(ShowBase):
         self.terrain = create_terrain(self, self.sim_config)
         self._build_environment()
         self._build_subsystems()
-        self.camera_rig = CameraRig(self, self.aircraft, hide_canopy_in_cockpit=True)
+        self.camera_rig = CameraRig(self, self.aircraft, mode=self.start_view, hide_canopy_in_cockpit=True,
+                                    hide_airframe_in_cockpit=True)
+        self._sync_cockpit()
         self.hud_info: dict[str, Any] = {}
         self._reset_flight()
         self._pose_aircraft()
@@ -151,6 +154,10 @@ class SimApp(ShowBase):
 
         hud_cls = _optional_import("f22sim.hud", "Hud", "HUD")
         self.hud = _build("Hud", (lambda: hud_cls(self)) if hud_cls else None, None)
+        cockpit_cls = _optional_import("f22sim.cockpit", "CockpitOverlay", "Cockpit overlay")
+        self.cockpit = _build(
+            "CockpitOverlay", (lambda: cockpit_cls(self, self.hud)) if cockpit_cls else None, None
+        )
 
         anim_cls = _optional_import("f22sim.animation", "SurfaceAnimator", "Surface animation")
         glb = self.aircraft.get_python_tag("report").glb_path
@@ -198,7 +205,7 @@ class SimApp(ShowBase):
             self.animator.reset()
         camera_reset = getattr(self.camera_rig, "reset", None)
         if camera_reset is not None:
-            camera_reset()
+            camera_reset(self.start_view)
         if self.hud is not None and not self.hud.visible:
             self.hud.set_visible(True)
         self._pose_aircraft()
@@ -257,9 +264,10 @@ class SimApp(ShowBase):
         if self.animator is not None:
             self.animator.apply(self.state, 0.0 if self.paused else dt)
         self.camera_rig.update(dt, self.state)
+        self._sync_cockpit()
         self._update_contact_shadow()
         self.terrain.update(Point3(self.camera.get_pos(self.render)))
-        if self.hud is not None:
+        if self.hud is not None or self.cockpit is not None:
             self.hud_info = {
                 "fps": self.clock.get_average_frame_rate(),
                 "model_name": getattr(self.flight, "model_name_used", ""),
@@ -273,7 +281,18 @@ class SimApp(ShowBase):
                 "autotrim": getattr(self.flight, "autotrim_status", "OFF"),
                 "rollhold": getattr(self.flight, "rollhold_status", "OFF"),
             }
-            self.hud.update(self.state, self.hud_info)
+            if self.hud is not None:
+                self.hud.update(self.state, self.hud_info)
+            if self.cockpit is not None:
+                self.cockpit.update(self.state, self.hud_info)
+
+    def _sync_cockpit(self) -> None:
+        """Show the screen-space cockpit only while the camera is in cockpit mode."""
+        cockpit = getattr(self, "cockpit", None)
+        if cockpit is not None:
+            want = self.camera_rig.mode == "cockpit"
+            if cockpit.active != want:
+                cockpit.set_active(want)
 
     def _build_contact_shadow(self) -> None:
         """A soft oval under the jet on the ground. Hidden once it is airborne."""

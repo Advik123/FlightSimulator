@@ -21,6 +21,7 @@ MPS_TO_FPM = 196.850394
 
 PPD = 0.028                 # ladder scale: aspect2d units per degree
 LADDER_SPAN_DEG = 17.0
+COCKPIT_LADDER_SPAN_DEG = 10.0   # keeps a rolled ladder inside the combiner glass
 LADDER_STEP_DEG = 5
 HEADING_SPAN_DEG = 30.0
 HEADING_PPD = 0.012         # heading-tape units per degree
@@ -54,6 +55,8 @@ class Hud:
         self.root: NodePath = base.aspect2d.attachNewNode("hud")
         self._text_cache: dict[int, str] = {}
         self._visible = True
+        self._cockpit = False
+        self._ladder_span = LADDER_SPAN_DEG
 
         self._build_static()
         self.ladder_root = self.root.attachNewNode("ladder_root")
@@ -157,8 +160,8 @@ class Hud:
         self._ladder_geom.removeNode()
         self._ladder_geom = self.ladder_root.attachNewNode("ladder_geom")
         s = self._lines("ladder", self._ladder_geom, 1.5)
-        lo = int(math.floor((pitch_deg - LADDER_SPAN_DEG) / LADDER_STEP_DEG)) * LADDER_STEP_DEG
-        hi = int(math.ceil((pitch_deg + LADDER_SPAN_DEG) / LADDER_STEP_DEG)) * LADDER_STEP_DEG
+        lo = int(math.floor((pitch_deg - self._ladder_span) / LADDER_STEP_DEG)) * LADDER_STEP_DEG
+        hi = int(math.ceil((pitch_deg + self._ladder_span) / LADDER_STEP_DEG)) * LADDER_STEP_DEG
         label_i = 0
         for n in range(lo, hi + 1, LADDER_STEP_DEG):
             if n < -90 or n > 90:
@@ -239,6 +242,36 @@ class Hud:
         else:
             self.root.hide()
 
+    def set_cockpit_layout(self, scale: float | None, z: float = 0.0) -> None:
+        """Fit the symbology inside the cockpit combiner (``scale`` set) or restore full-screen layout.
+
+        In cockpit mode the trim and info lines move to the MFDs and the annunciator
+        row is pulled up inside the glass.
+        """
+        self._set_cockpit(scale is not None)
+        if scale is None:
+            self.root.set_scale(1.0)
+            self.root.set_pos(0, 0, 0)
+            self._path(self.annun).set_pos(0, 0, -0.62)
+            self._path(self.trim).show()
+            self._path(self.infoline).show()
+            return
+        self.root.set_scale(scale)
+        self.root.set_pos(0, 0, z)
+        self._path(self.annun).set_pos(0, 0, -0.3)
+        self._path(self.trim).hide()
+        self._path(self.infoline).hide()
+
+    def _set_cockpit(self, on: bool) -> None:
+        if on != self._cockpit:
+            self._cockpit = on
+            self._ladder_span = COCKPIT_LADDER_SPAN_DEG if on else LADDER_SPAN_DEG
+            self._ladder_key = None      # force a ladder rebuild with the new span
+
+    @staticmethod
+    def _path(node: TextNode) -> NodePath:
+        return NodePath.any_path(node)
+
     @property
     def visible(self) -> bool:
         """Whether the HUD is currently shown."""
@@ -259,7 +292,8 @@ class Hud:
         # Positive roll = right wing down: horizon rotates counter-clockwise on screen.
         self.ladder_root.setR(-roll)
         gamma = flight_path_angle_deg(state.vs_mps, state.tas_mps)
-        self.fpm.setPos(0, 0, max(-0.9, min(0.9, (gamma - pitch) * PPD)))
+        lim = 0.38 if self._cockpit else 0.9     # stay inside the combiner glass
+        self.fpm.setPos(0, 0, max(-lim, min(lim, (gamma - pitch) * PPD)))
 
         hdg = wrap_heading(state.heading_deg)
         hkey = round(hdg / 0.25)
@@ -278,12 +312,12 @@ class Hud:
         self._set(self.aoa, f"AOA {state.aoa_deg:4.1f}")
         ab = bool(info.get("afterburner", False)) or state.throttle_pos > 1.0
         pct = max(0.0, min(1.0, state.throttle_pos)) * 100.0
-        self._set(self.thr, f"THR {pct:3.0f}%" + ("  AB" if ab else ""))
+        self._set(self.thr, f"THR {pct:3.0f}%" + ("  AB" if ab and not self._cockpit else ""))
         pt = float(info.get("pitch_trim", 0.0) or 0.0)
         auto = str(info.get("autotrim", "") or "")
         rh = str(info.get("rollhold", "") or "")
-        self._set(self.trim, f"TRIM {pt:+.2f}" + (f"  A/T {auto}" if auto else "")
-                   + (f"  R/H {rh}" if rh else ""))
+        self._set(self.trim, "" if self._cockpit else
+                  f"TRIM {pt:+.2f}" + (f"  A/T {auto}" if auto else "") + (f"  R/H {rh}" if rh else ""))
 
         flags = []
         if state.crashed:
@@ -303,4 +337,4 @@ class Hud:
         for k in ("model_name", "camera", "location"):
             if info.get(k):
                 parts.append(str(info[k]))
-        self._set(self.infoline, "  |  ".join(parts))
+        self._set(self.infoline, "" if self._cockpit else "  |  ".join(parts))

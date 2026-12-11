@@ -46,10 +46,12 @@ class CameraRig:
     """Owns ``base.camera`` and positions it according to the active mode."""
 
     def __init__(self, base, aircraft_root: NodePath, mode: str = "chase",
-                 hide_canopy_in_cockpit: bool = False) -> None:
+                 hide_canopy_in_cockpit: bool = False,
+                 hide_airframe_in_cockpit: bool = False) -> None:
         self.base = base
         self.aircraft_root = aircraft_root
         self.hide_canopy_in_cockpit = hide_canopy_in_cockpit
+        self.hide_airframe_in_cockpit = hide_airframe_in_cockpit
         self.cam: NodePath = base.camera
         self._cockpit_mount = aircraft_root.attach_new_node("CockpitMount")
         self._cockpit_mount.set_pos(COCKPIT_EYE)
@@ -81,11 +83,15 @@ class CameraRig:
             self._set_near(NEAR_COCKPIT_M)
             if self.hide_canopy_in_cockpit and not self._canopy.is_empty():
                 self._canopy.hide()
+            if self.hide_airframe_in_cockpit:
+                self.aircraft_root.hide()   # nothing external can clip the pilot's eye
         else:
             self.cam.reparent_to(self.base.render)
             self._set_near(NEAR_CHASE_M)
             if not self._canopy.is_empty():
                 self._canopy.show()
+            if self.hide_airframe_in_cockpit:
+                self.aircraft_root.show()
 
     def reset(self, mode: str = "chase") -> None:
         """Restore the startup mode and orbit view, and re-snap to the aircraft."""

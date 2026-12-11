@@ -52,7 +52,7 @@ model, set `jsbsim_model = "f22"` under `[flight]` in `config.toml`.
 | V | Speedbrake |
 | P | Pause |
 | R | Reset to start |
-| C | Cycle camera (chase / cockpit / orbit) |
+| C | Cycle camera (chase / cockpit / orbit); start in a view with `main.py --view cockpit` |
 | H | Toggle HUD |
 | Esc | Quit |
 

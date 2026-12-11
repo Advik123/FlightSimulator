@@ -29,6 +29,14 @@ def main(argv: list[str]) -> int:
             return 2
         del args[i:i + 2]
     args = [a for a in args if a != "--smoke"]
+    view = "chase"
+    if "--view" in args:
+        i = args.index("--view")
+        view = args[i + 1] if i + 1 < len(args) else ""
+        if view not in ("chase", "cockpit", "orbit"):
+            logging.getLogger("f22sim").error("--view needs one of: chase, cockpit, orbit")
+            return 2
+        del args[i:i + 2]
 
     from f22sim.config import load_config
 
@@ -45,7 +53,7 @@ def main(argv: list[str]) -> int:
         from f22sim.smoke import benchmark
         return benchmark(config, frames)
     from f22sim.app import SimApp
-    SimApp(config).run()
+    SimApp(config, view=view).run()
     return 0
 
 
