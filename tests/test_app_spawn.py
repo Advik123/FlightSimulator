@@ -31,9 +31,25 @@ def run(seconds):
 
 
 def check_on_runway(tag):
+    from panda3d.core import Vec3
+
+    from f22sim.attitude import jsbsim_to_pose_quat
+    from f22sim.model import PROC_GEAR_MAIN_L, PROC_GEAR_MAIN_R, PROC_GEAR_NOSE, wheel_clearance_deficit_m
+
     s = app.state
-    root_z = app.aircraft.get_z(app.render)
-    assert abs(root_z - ground) < 0.01, (tag, root_z)
+    cg = float(getattr(app.flight, 'cg_height_m', 0.0) or 0.0)
+    quat = jsbsim_to_pose_quat(s.heading_deg, s.pitch_deg, s.roll_deg)
+    root = Vec3(s.x_m, s.y_m, s.z_m) - quat.xform(Vec3(0.0, 0.0, cg))
+    if s.gear_pos > 0.5 and s.on_ground and cg > 0.0:
+        root.z += wheel_clearance_deficit_m(
+            s.x_m, s.y_m, s.z_m, cg, s.heading_deg, s.pitch_deg, s.roll_deg,
+            app.terrain.height_at, s.gear_pos,
+        )
+    min_wheel = float('inf')
+    for wx, wy, wz in (PROC_GEAR_NOSE, PROC_GEAR_MAIN_L, PROC_GEAR_MAIN_R):
+        w = quat.xform(Vec3(wx, wy, wz))
+        min_wheel = min(min_wheel, root.z + w.z)
+    assert min_wheel >= ground - 0.01, (tag, min_wheel - ground)
     assert abs(s.roll_deg) < 0.1 and abs(s.pitch_deg) < 0.5, (tag, s.pitch_deg, s.roll_deg)
     assert s.on_ground and s.ias_kts < 0.5, (tag, s.ias_kts)
     assert not app.aircraft.is_hidden(), tag

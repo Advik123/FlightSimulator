@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 from direct.showbase.ShowBase import ShowBase
 from panda3d.core import (
-    AmbientLight, CardMaker, DirectionalLight, Fog, Point3, TransparencyAttrib,
+    AmbientLight, CardMaker, DirectionalLight, Fog, Point3, TransparencyAttrib, Vec3,
     loadPrcFileData,
 )
 
@@ -22,7 +22,7 @@ from f22sim import fallbacks
 from f22sim.attitude import jsbsim_to_pose_quat
 from f22sim.camera import CameraRig
 from f22sim.config import load_config
-from f22sim.model import load_aircraft
+from f22sim.model import load_aircraft, wheel_clearance_deficit_m
 from f22sim.terrain import create_terrain
 from f22sim.types import ControlInputs
 
@@ -223,8 +223,25 @@ class SimApp(ShowBase):
     def _pose_aircraft(self) -> None:
         s = self.state
         cg = float(getattr(self.flight, "cg_height_m", 0.0) or 0.0)
-        self.aircraft.set_pos(s.x_m, s.y_m, s.z_m - cg)
-        self.aircraft.set_quat(jsbsim_to_pose_quat(s.heading_deg, s.pitch_deg, s.roll_deg))
+        quat = jsbsim_to_pose_quat(s.heading_deg, s.pitch_deg, s.roll_deg)
+        cg_world = Vec3(s.x_m, s.y_m, s.z_m)
+        root = cg_world - quat.xform(Vec3(0.0, 0.0, cg))
+        if s.gear_pos > 0.5 and s.on_ground and cg > 0.0 and not s.crashed:
+            lift = wheel_clearance_deficit_m(
+                s.x_m,
+                s.y_m,
+                s.z_m,
+                cg,
+                s.heading_deg,
+                s.pitch_deg,
+                s.roll_deg,
+                self.terrain.height_at,
+                s.gear_pos,
+            )
+            if lift > 0.0:
+                root.z += lift
+        self.aircraft.set_pos(root)
+        self.aircraft.set_quat(quat)
 
     def advance(self, dt: float) -> None:
         """Run one frame of simulation + presentation for ``dt`` wall seconds."""

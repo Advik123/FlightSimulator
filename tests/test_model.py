@@ -183,8 +183,18 @@ for _ in range(60):
     app.graphicsEngine.render_frame()
 s = app.state
 assert s.z_m > 0 and abs(s.x_m) < 1e5, s
+from panda3d.core import Vec3
+from f22sim.attitude import jsbsim_to_pose_quat
+from f22sim.model import wheel_clearance_deficit_m
 cg = getattr(app.flight, 'cg_height_m', 0.0)
-assert abs(app.aircraft.get_z() - (s.z_m - cg)) < 1e-3
+quat = jsbsim_to_pose_quat(s.heading_deg, s.pitch_deg, s.roll_deg)
+expected_root = Vec3(s.x_m, s.y_m, s.z_m) - quat.xform(Vec3(0.0, 0.0, cg))
+if s.gear_pos > 0.5 and s.on_ground and cg > 0.0 and not s.crashed:
+    expected_root.z += wheel_clearance_deficit_m(
+        s.x_m, s.y_m, s.z_m, cg, s.heading_deg, s.pitch_deg, s.roll_deg,
+        app.terrain.height_at, s.gear_pos,
+    )
+assert abs(app.aircraft.get_z() - expected_root.z) < 1e-3
 if not {on_runway}:
     assert abs(s.z_m - 1500) < 150, s.z_m
 app.camera_rig.cycle_mode(); app.advance(1/60)

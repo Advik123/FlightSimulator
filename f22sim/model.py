@@ -13,9 +13,10 @@ import logging
 import math
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
-from panda3d.core import Filename, Geom, GeomNode, GeomTriangles, GeomVertexData, GeomVertexFormat, GeomVertexWriter, LMatrix4f, NodePath
+from panda3d.core import Filename, Geom, GeomNode, GeomTriangles, GeomVertexData, GeomVertexFormat, GeomVertexWriter, LMatrix4f, NodePath, Vec3
 
 log = logging.getLogger("f22sim.model")
 
@@ -32,6 +33,46 @@ PROC_GEAR_MAIN_L = (-0.92, -1.85, 0.0)
 PROC_GEAR_MAIN_R = (0.92, -1.85, 0.0)
 WHEEL_RADIUS_M = 0.34
 STRUT_LENGTH_M = 1.18
+
+_GEAR_CONTACTS = (PROC_GEAR_NOSE, PROC_GEAR_MAIN_L, PROC_GEAR_MAIN_R)
+TerrainFn = Callable[[float, float], float]
+
+
+def wheel_clearance_deficit_m(
+    cg_x: float,
+    cg_y: float,
+    cg_z_msl: float,
+    cg_height_m: float,
+    heading_deg: float,
+    pitch_deg: float,
+    roll_deg: float,
+    terrain_height_fn: TerrainFn,
+    gear_extension: float = 1.0,
+) -> float:
+    """Metres to raise the CG (MSL) so all wheel contacts rest on the terrain.
+
+    Uses the F-22 visual gear layout; only applied with gear extended and a
+  valid ``cg_height_m`` from the on-ground settle.
+    """
+    if gear_extension < 0.95 or cg_height_m <= 1e-6:
+        return 0.0
+    from f22sim.attitude import jsbsim_to_pose_quat
+
+    quat = jsbsim_to_pose_quat(heading_deg, pitch_deg, roll_deg)
+    min_clear = float("inf")
+    for wx, wy, _ in _GEAR_CONTACTS:
+        delta = quat.xform(Vec3(wx, wy, -cg_height_m))
+        wx_w = cg_x + delta.x
+        wy_w = cg_y + delta.y
+        wz_w = cg_z_msl + delta.z
+        try:
+            ground = float(terrain_height_fn(wx_w, wy_w))
+        except Exception:  # noqa: BLE001
+            ground = float(terrain_height_fn(cg_x, cg_y))
+        min_clear = min(min_clear, wz_w - ground)
+    if not math.isfinite(min_clear) or min_clear >= 0.0:
+        return 0.0
+    return -min_clear
 
 
 @dataclass(frozen=True)
