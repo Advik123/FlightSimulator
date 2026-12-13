@@ -128,6 +128,18 @@ def test_throttle_held_value():
     assert settle(mgr).throttle == 0.0
 
 
+def test_autoland_clears_afterburner():
+    mgr = make()
+    mgr.base.events["tab"]()
+    mgr.toggle_autoland()
+    assert mgr.poll(0.1).afterburner is False and mgr.poll(0.1).autoland is True
+    mgr._afterburner = True
+    assert mgr.poll(0.1).afterburner is False
+    mgr.held = {"s"}
+    out = settle(mgr, n=8)
+    assert not out.autoland and not out.afterburner
+
+
 def test_toggles_and_one_shots():
     mgr = make()
     ev = mgr.base.events

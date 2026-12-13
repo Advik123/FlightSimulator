@@ -69,6 +69,7 @@ class SimApp(ShowBase):
 
         self.paused = False
         self.crashed = False
+        self._prev_autoland_status = "OFF"
         self._accumulator = 0.0
         self.terrain = create_terrain(self, self.sim_config)
         self._build_environment()
@@ -195,6 +196,7 @@ class SimApp(ShowBase):
         )
         self.crashed = bool(getattr(self.state, "crashed", False))
         self.paused = False
+        self._prev_autoland_status = "OFF"
         self._accumulator = 0.0
         self.aircraft.show()
         reset_controls = getattr(self.input, "reset_controls", None)
@@ -297,11 +299,23 @@ class SimApp(ShowBase):
                 "pitch_trim": float(controls.pitch_trim),
                 "autotrim": getattr(self.flight, "autotrim_status", "OFF"),
                 "rollhold": getattr(self.flight, "rollhold_status", "OFF"),
+                "autoland": getattr(self.flight, "autoland_status", "OFF"),
+                "crash_reason": getattr(self.state, "crash_reason", ""),
+                "crash_details": getattr(self.state, "crash_details", ""),
             }
             if self.hud is not None:
                 self.hud.update(self.state, self.hud_info)
             if self.cockpit is not None:
                 self.cockpit.update(self.state, self.hud_info)
+
+        al_st = getattr(self.flight, "autoland_status", "OFF")
+        if getattr(self.flight, "autoland_enabled", False):
+            self.input.set_throttle(max(0.0, min(1.0, float(self.state.throttle_pos))))
+            self.input.set_afterburner(False)
+        elif self._prev_autoland_status != "OFF" and al_st == "OFF":
+            self.input.set_throttle(max(0.0, min(1.0, float(self.state.throttle_pos))))
+            self.input.set_afterburner(False)
+        self._prev_autoland_status = al_st
 
     def _sync_cockpit(self) -> None:
         """Show the screen-space cockpit only while the camera is in cockpit mode."""

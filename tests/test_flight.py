@@ -1,11 +1,12 @@
 """Headless tests for f22sim.flight (JSBSim integration)."""
 from __future__ import annotations
 
+import logging
 import math
 
 import pytest
 
-from f22sim.flight import FlightModel
+from f22sim.flight import FT_TO_M, FlightModel
 from f22sim.types import AircraftState, ControlInputs
 
 ORIGIN = (36.2364, -115.0343)
@@ -310,6 +311,50 @@ def test_hard_landing_triggers_crash():
     f["attitude/theta-deg"] = -18.0
     s = model._read_state()
     assert s.crashed
+
+
+def test_landing_check_crash_logs_telemetry_once(caplog):
+    model = _make()
+    model.reset(*ORIGIN, 3000.0, 90.0, 250.0, False)
+    model._was_airborne = True
+    state = AircraftState(
+        alt_agl_m=1.0,
+        vs_fpm=-2000.0,
+        gear_pos=1.0,
+        ias_kts=150.0,
+        pitch_deg=0.0,
+        roll_deg=0.0,
+        on_ground=True,
+    )
+    with caplog.at_level(logging.WARNING, logger="f22sim.flight"):
+        model._evaluate_landing_crash(state)
+        s = model._read_state()
+    assert model.crash_reason == "excessive_sink_rate"
+    assert s.crash_reason == model.crash_reason
+    assert s.crash_details == model.crash_details
+    assert "landing_check" in s.crash_details
+    assert len([r for r in caplog.records if "CRASH" in r.getMessage()]) == 1
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="f22sim.flight"):
+        model._read_state()
+    assert not [r for r in caplog.records if "CRASH" in r.getMessage()]
+    model.reset(*ORIGIN, 3000.0, 90.0, 250.0, False)
+    assert model.crash_reason == ""
+    assert model.crash_details == ""
+
+
+def test_below_ground_crash_exposes_reason_and_logs_once(caplog):
+    terrain_m = 600.0
+    model = _make(terrain=lambda x, y: terrain_m)
+    model.reset(*ORIGIN, 3000.0, 90.0, 250.0, False)
+    model._fdm["position/h-sl-ft"] = (terrain_m - 0.5) / FT_TO_M
+    with caplog.at_level(logging.WARNING, logger="f22sim.flight"):
+        model._check_below_ground()
+        s = model._read_state()
+    assert model.crashed and s.crashed
+    assert model.crash_reason == "terrain_strike"
+    assert "below_ground" in model.crash_details
+    assert len([r for r in caplog.records if "CRASH" in r.getMessage()]) == 1
 
 
 def test_off_runway_roll_slower_than_runway():

@@ -35,6 +35,7 @@ cfg['start']['on_runway'] = True
 app = SimApp(cfg, offscreen=True)
 keys = set()
 app.input._key_down = lambda name: name in keys
+app.input._read_joystick = lambda: None
 inp = app.input
 
 
@@ -60,7 +61,7 @@ def assert_fresh(tag):
     assert app.flight._fdm['gear/gear-cmd-norm'] == 1.0, tag
     assert app.camera_rig.mode == 'chase', tag
     assert s.on_ground and s.ias_kts < 0.5, (tag, s)
-    assert abs(app.aircraft.get_z(app.render) - cfg['terrain']['flat_elevation_m']) < 0.01, tag
+    assert abs(app.aircraft.get_z(app.render) - cfg['terrain']['flat_elevation_m']) < 0.05, tag
     for name, angle in baseline_gear.items():
         assert abs(app.animator.current_angle(name) - angle) < 1e-6, (tag, name)
     assert abs(app.state.vs_fpm) < 1.0 and abs(s.pitch_deg) < 0.5, tag

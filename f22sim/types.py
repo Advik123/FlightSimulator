@@ -15,6 +15,7 @@ class ControlInputs:
     pitch_trim: float = 0.0   # -1..1, added to pitch stick (nose-up positive)
     autotrim: bool | None = None   # 1-G autotrim on/off; None = use the flight model default
     roll_hold: bool | None = None  # bank-attitude hold on/off; None = use the flight model default
+    autoland: bool | None = None   # virtual-runway auto-land; None = off
     paused: bool = False
     reset: bool = False     # one-shot
 
@@ -52,3 +53,5 @@ class AircraftState:
     sim_time_s: float = 0.0
     vs_fpm: float = 0.0          # vertical speed, ft/min (+ climb)
     crashed: bool = False
+    crash_reason: str = ""
+    crash_details: str = ""

@@ -40,6 +40,12 @@ def heading_label(deg: int) -> str:
     return f"{int(round(wrap_heading(deg) / 10.0)) % 36:02d}"
 
 
+def format_crash_reason(reason: str) -> str:
+    """Turn a machine crash reason into a short HUD label."""
+    text = (reason or "").strip().replace("_", " ")
+    return text.upper() if text else "UNKNOWN"
+
+
 def flight_path_angle_deg(vs_mps: float, tas_mps: float) -> float:
     """Flight-path angle in degrees from vertical speed and true airspeed."""
     if tas_mps < 1.0:
@@ -81,6 +87,8 @@ class Hud:
         self.trim = self._text(self.root, "", TextNode.ALeft, (0.62, 0, -0.24), DIM_GREEN)
         self.hdg = self._text(self.root, "", TextNode.ACenter, (0, 0, TAPE_Z + 0.09))
         self.annun = self._text(self.root, "", TextNode.ACenter, (0, 0, -0.62), WARN)
+        self.crash_banner = self._text(self.root, "", TextNode.ACenter, (0, 0, -0.48), WARN, 0.055)
+        self.crash_summary = self._text(self.root, "", TextNode.ACenter, (0, 0, -0.56), DIM_GREEN, 0.032)
         self.pause = self._text(self.root, "", TextNode.ACenter, (0, 0, 0.5), WARN, 0.09)
         self.infoline = self._text(self.root, "", TextNode.ALeft, (-1.25, 0, -0.93), DIM_GREEN, 0.035)
 
@@ -253,12 +261,20 @@ class Hud:
             self.root.set_scale(1.0)
             self.root.set_pos(0, 0, 0)
             self._path(self.annun).set_pos(0, 0, -0.62)
+            self._path(self.crash_banner).set_pos(0, 0, -0.48)
+            self._path(self.crash_summary).set_pos(0, 0, -0.56)
+            self._path(self.crash_banner).setScale(0.055)
+            self._path(self.crash_summary).setScale(0.032)
             self._path(self.trim).show()
             self._path(self.infoline).show()
             return
         self.root.set_scale(scale)
         self.root.set_pos(0, 0, z)
         self._path(self.annun).set_pos(0, 0, -0.3)
+        self._path(self.crash_banner).set_pos(0, 0, -0.22)
+        self._path(self.crash_summary).set_pos(0, 0, -0.28)
+        self._path(self.crash_banner).setScale(0.04)
+        self._path(self.crash_summary).setScale(0.028)
         self._path(self.trim).hide()
         self._path(self.infoline).hide()
 
@@ -319,9 +335,29 @@ class Hud:
         self._set(self.trim, "" if self._cockpit else
                   f"TRIM {pt:+.2f}" + (f"  A/T {auto}" if auto else "") + (f"  R/H {rh}" if rh else ""))
 
-        flags = []
+        reason = str(info.get("crash_reason") or getattr(state, "crash_reason", "") or "")
         if state.crashed:
-            flags.append("CRASHED")
+            gear_lbl = "DN" if state.gear_pos > 0.5 else "UP"
+            self._set(self.crash_banner, f"CRASHED: {format_crash_reason(reason)}")
+            if self._cockpit:
+                summary = (
+                    f"AGL{state.alt_agl_m:.0f} VS{vs_fpm:+0f} IAS{state.ias_kts:.0f} "
+                    f"P{state.pitch_deg:+.0f} R{state.roll_deg:+.0f} G{gear_lbl}  R=reset"
+                )
+            else:
+                summary = (
+                    f"AGL {state.alt_agl_m:.0f}m  VS {vs_fpm:+0f}  IAS {state.ias_kts:.0f}  "
+                    f"P {state.pitch_deg:+.0f}  R {state.roll_deg:+.0f}  GEAR {gear_lbl}  |  Press R to reset"
+                )
+            self._set(self.crash_summary, summary)
+        else:
+            self._set(self.crash_banner, "")
+            self._set(self.crash_summary, "")
+
+        flags = []
+        autoland = str(info.get("autoland", "") or "")
+        if autoland and autoland != "OFF":
+            flags.append(f"AUTOLAND {autoland}")
         if state.gear_pos > 0.5:
             flags.append("GEAR")
         if float(info.get("brakes", 0.0) or 0.0) > 0.05:

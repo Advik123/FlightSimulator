@@ -15,6 +15,7 @@ Model selection (``model_name_used``):
 from __future__ import annotations
 
 import dataclasses
+import logging
 import math
 import os
 from typing import Any, Callable, Optional
@@ -23,8 +24,11 @@ import jsbsim
 
 from f22sim.attitude import wrap_angle_deg
 from f22sim.rollhold import ROLLHOLD_DEFAULTS, RollHold, RollHoldInputs
+from f22sim.autoland import AutoLand, AutoLandInputs
 from f22sim.autotrim import AUTOTRIM_DEFAULTS, AutotrimInputs, PitchAutotrim
 from f22sim.types import AircraftState, ControlInputs
+
+log = logging.getLogger("f22sim.flight")
 
 FT_TO_M = 0.3048
 KTS_TO_MPS = 0.514444
@@ -178,6 +182,7 @@ class FlightModel:
         self._trim_throttle = 0.25
         self._crashed = False
         self._crash_reason = ""
+        self._crash_details = ""
         self._was_airborne = False
         self._runway = self._load_runway_config(config)
         self._tune = dict(FLIGHT_TUNING_DEFAULTS)
@@ -195,6 +200,8 @@ class FlightModel:
         rollhold_tune = {k: v for k, v in flight_cfg.items() if k in ROLLHOLD_DEFAULTS}
         self._rollhold_default = bool(flight_cfg.get("roll_hold", True))
         self._rollhold = RollHold(rollhold_tune, enabled=self._rollhold_default)
+        self._autoland = AutoLand()
+        self._autoland_engaged_prev = False
         self._prev_gamma: Optional[float] = None
         self._n_bias = 0.0
         self._select_model()
@@ -361,6 +368,7 @@ class FlightModel:
         self._sim_time = 0.0
         self._crashed = False
         self._crash_reason = ""
+        self._crash_details = ""
         self._clamped = False
         self._was_airborne = not on_ground
         self._last_reset = (lat, lon, alt_msl_m, heading_deg, speed_kts, on_ground)
@@ -374,6 +382,8 @@ class FlightModel:
         self._reset_autotrim(on_ground)
         self._rollhold.enabled = self._rollhold_default
         self._rollhold.reset()
+        self._autoland.reset()
+        self._autoland_engaged_prev = False
         self._last_state = self._read_state()
         return self._last_state
 
@@ -559,6 +569,14 @@ class FlightModel:
         return self._rollhold.status if self._rollhold.enabled else "OFF"
 
     @property
+    def autoland_enabled(self) -> bool:
+        return self._autoland.engaged
+
+    @property
+    def autoland_status(self) -> str:
+        return self._autoland.status
+
+    @property
     def autotrim_demand(self) -> float:
         """Current nose-up trim demand (-1..1) written to the pitch channel."""
         return self._autotrim.output
@@ -692,11 +710,62 @@ class FlightModel:
 
     def _apply_controls(self, c: ControlInputs, dt: float = 0.0) -> None:
         p = self._profile
+        ias = max(0.0, _finite(self._get("velocities/vc-kts"), self._last_state.ias_kts))
+        state = self._last_state
+        vs_mps = state.vs_mps
+        tas_mps = max(state.tas_mps, 1.0)
+        engage = bool(c.autoland) if c.autoland is not None else False
+        al_out = self._autoland.update(AutoLandInputs(
+            dt=max(0.0, dt),
+            heading_deg=_finite(wrap_angle_deg(self._get("attitude/psi-deg"))),
+            pitch_deg=_finite(wrap_angle_deg(self._get("attitude/theta-deg"))),
+            roll_deg=_finite(wrap_angle_deg(self._get("attitude/phi-deg"))),
+            roll_rate_dps=math.degrees(_finite(self._get("velocities/p-aero-rad_sec"))),
+            pitch_rate_dps=math.degrees(_finite(self._get("velocities/q-aero-rad_sec"))),
+            ias_kts=ias,
+            tas_mps=tas_mps,
+            vs_mps=vs_mps,
+            vs_fpm=state.vs_fpm,
+            alt_agl_m=state.alt_agl_m,
+            on_ground=state.on_ground,
+            groundspeed_kts=self._groundspeed_kts(),
+            pilot_pitch=_clamp(c.pitch, -1.0, 1.0),
+            pilot_roll=_clamp(c.roll, -1.0, 1.0),
+            engage=engage,
+        ))
+        if self._autoland_engaged_prev and not self._autoland.engaged:
+            trim_seed = 0.0 if state.on_ground else self._get("fcs/pitch-trim-cmd-norm")
+            self._autotrim.reset(-trim_seed)
+            self._rollhold.reset()
+        self._autoland_engaged_prev = self._autoland.engaged
+        if al_out is not None:
+            pitch_cmd = self._shape_pitch_command(al_out.pitch, ias)
+            roll_cmd = self._shape_roll_command(al_out.roll, ias)
+            yaw = _clamp(al_out.yaw, -1.0, 1.0)
+            self._set("fcs/elevator-cmd-norm", -pitch_cmd)
+            self._set("fcs/aileron-cmd-norm", roll_cmd)
+            self._set("fcs/rudder-cmd-norm", -yaw)
+            self._set("fcs/steer-cmd-norm", yaw)
+            self._set_throttle(_clamp(al_out.throttle, 0.0, 1.0) * p.mil_throttle_cmd)
+            brake_cmd = _clamp(al_out.brakes, 0.0, 1.0)
+            if state.on_ground:
+                lat, lon = self._fdm["position/lat-geod-deg"], self._fdm["position/long-gc-deg"]
+                x, y = self._frame.to_local(lat, lon)
+                if not self._on_runway_surface(x, y):
+                    brake_cmd = _clamp(brake_cmd + DIRT_EXTRA_BRAKE, 0.0, 1.0)
+            self._set_brakes(brake_cmd)
+            sb = _clamp(al_out.speedbrake, 0.0, 1.0)
+            if p.speedbrake_binary:
+                sb = 1.0 if sb >= 0.5 else 0.0
+            self._set("fcs/speedbrake-cmd-norm", sb)
+            self._set("gear/gear-cmd-norm", 1.0 if al_out.gear_down else 0.0)
+            self._set("fcs/pitch-trim-cmd-norm", self._native_pitch_trim)
+            return
+
         throttle = _clamp(c.throttle, 0.0, 1.0)
         cmd = p.afterburner_throttle_cmd if c.afterburner else throttle * p.mil_throttle_cmd
         yaw = _clamp(c.yaw, -1.0, 1.0)
         brakes = _clamp(c.brakes, 0.0, 1.0)
-        ias = max(0.0, _finite(self._get("velocities/vc-kts"), self._last_state.ias_kts))
         if c.autotrim is not None:
             self._autotrim.enabled = bool(c.autotrim)
         stick = _clamp(c.pitch, -1.0, 1.0)
@@ -754,7 +823,7 @@ class FlightModel:
         if not self._clamped:
             return
         if f["velocities/vt-fps"] * FPS_TO_KTS > CRASH_TOUCHDOWN_IAS_KTS:
-            self._trigger_crash("terrain_strike")
+            self._trigger_crash("terrain_strike", "clamp_to_terrain")
             return
         terrain_ft = f["position/terrain-elevation-asl-ft"]
         f["position/h-sl-ft"] = terrain_ft + min_agl / FT_TO_M
@@ -773,11 +842,41 @@ class FlightModel:
         x, y = self._frame.to_local(f["position/lat-geod-deg"], f["position/long-gc-deg"])
         height_m = f["position/h-sl-ft"] * FT_TO_M - self._terrain_at(x, y)
         if height_m < BELOW_GROUND_MARGIN_M:
-            self._trigger_crash("terrain_strike")
+            self._trigger_crash("terrain_strike", "below_ground")
 
-    def _trigger_crash(self, reason: str) -> None:
+    def _trigger_crash(self, reason: str, source: str = "") -> None:
+        if self._crashed:
+            return
         self._crashed = True
         self._crash_reason = reason
+        self._crash_details = self._format_crash_details(source)
+        log.warning("CRASH [%s] (%s): %s", reason, source, self._crash_details)
+
+    def _format_crash_details(self, source: str) -> str:
+        f = self._fdm
+        lat = f["position/lat-geod-deg"]
+        lon = f["position/long-gc-deg"]
+        x, y = self._frame.to_local(lat, lon)
+        terrain_m = self._terrain_at(x, y)
+        alt_msl_m = f["position/h-sl-ft"] * FT_TO_M
+        agl_m = max(0.0, f["position/h-agl-ft"] * FT_TO_M - self._ground_offset_m)
+        gear_pos = _clamp(self._get("gear/gear-pos-norm", 1.0), 0.0, 1.0)
+        gear_raw = self._get("gear/gear-pos-norm", 1.0)
+        wow_raw = self._get("gear/wow", 0.0)
+        vs_fpm = self._read_vs_fpm()
+        aoa_raw = f["aero/alpha-deg"]
+        ias_kts = self._read_indicated_airspeed_kts(
+            self._weight_on_wheels(agl_m) or agl_m < 0.3 or self._clamped, aoa_raw
+        )
+        return (
+            f"source={source!r} t={self._sim_time:.2f}s "
+            f"agl={agl_m:.1f}m msl={alt_msl_m:.1f}m terr={terrain_m:.1f}m "
+            f"ias={ias_kts:.0f}kts vs={vs_fpm:+.0f}fpm "
+            f"pitch={f['attitude/theta-deg']:.1f} roll={f['attitude/phi-deg']:.1f} "
+            f"aoa={self._display_aoa_deg(aoa_raw):.1f} gear={gear_pos:.2f} "
+            f"gear_raw={gear_raw:.3f} wow_raw={wow_raw:.3f} "
+            f"was_airborne={self._was_airborne} clamped={self._clamped}"
+        )
 
     def _evaluate_landing_crash(self, state: AircraftState) -> None:
         if self._crashed:
@@ -788,22 +887,30 @@ class FlightModel:
         if wow and self._was_airborne:
             sink_fpm = -state.vs_fpm
             if sink_fpm > CRASH_SINK_FPM:
-                self._trigger_crash("excessive_sink_rate")
+                self._trigger_crash("excessive_sink_rate", "landing_check")
             elif state.gear_pos < 0.5:
-                self._trigger_crash("gear_up_landing")
+                self._trigger_crash("gear_up_landing", "landing_check")
             elif state.ias_kts > CRASH_TOUCHDOWN_IAS_KTS:
-                self._trigger_crash("overspeed_touchdown")
+                self._trigger_crash("overspeed_touchdown", "landing_check")
             elif state.pitch_deg < -CRASH_NOSE_DOWN_DEG:
-                self._trigger_crash("nose_strike")
+                self._trigger_crash("nose_strike", "landing_check")
             elif abs(state.roll_deg) > CRASH_MAX_ROLL_DEG:
-                self._trigger_crash("wingtip_strike")
+                self._trigger_crash("wingtip_strike", "landing_check")
             elif abs(wrap_angle_deg(self._get("aero/alpha-deg"))) > CRASH_MAX_AOA_DEG and sink_fpm > 600:
-                self._trigger_crash("belly_strike")
+                self._trigger_crash("belly_strike", "landing_check")
             self._was_airborne = False
 
     @property
     def crashed(self) -> bool:
         return self._crashed
+
+    @property
+    def crash_reason(self) -> str:
+        return self._crash_reason
+
+    @property
+    def crash_details(self) -> str:
+        return self._crash_details
 
     # ------------------------------------------------------------------ state
     def _read_state(self) -> AircraftState:
@@ -856,6 +963,8 @@ class FlightModel:
             g_load=_finite(g("accelerations/Nz", 1.0), 1.0),
             aoa_deg=aoa,
             crashed=self._crashed,
+            crash_reason=self._crash_reason,
+            crash_details=self._crash_details,
             throttle_pos=_clamp(g("fcs/throttle-pos-norm"), 0.0, 1.0),
             on_ground=on_ground,
             elevator=elevator,
@@ -872,5 +981,10 @@ class FlightModel:
         )
         self._evaluate_landing_crash(state)
         if self._crashed:
-            state = dataclasses.replace(state, crashed=True)
+            state = dataclasses.replace(
+                state,
+                crashed=True,
+                crash_reason=self._crash_reason,
+                crash_details=self._crash_details,
+            )
         return state

@@ -10,7 +10,13 @@ from panda3d.core import loadPrcFileData  # noqa: E402
 
 loadPrcFileData("", "window-type offscreen\naudio-library-name null")
 
-from f22sim.hud import Hud, flight_path_angle_deg, heading_label, wrap_heading  # noqa: E402
+from f22sim.hud import (  # noqa: E402
+    Hud,
+    flight_path_angle_deg,
+    format_crash_reason,
+    heading_label,
+    wrap_heading,
+)
 from f22sim.types import AircraftState  # noqa: E402
 
 
@@ -81,11 +87,30 @@ def test_visibility(base):
 
 def test_crashed_annunciator(base):
     hud = Hud(base)
-    hud.update(sample(crashed=True), {})
-    assert "CRASHED" in hud.annun.getText()
+    hud.update(sample(crashed=True, crash_reason="excessive_sink_rate"), {})
+    banner = hud.crash_banner.getText()
+    assert "CRASHED:" in banner
+    assert "EXCESSIVE SINK RATE" in banner
+    assert "Press R to reset" in hud.crash_summary.getText()
+    assert "CRASHED" not in hud.annun.getText()
+    hud.update(sample(crashed=False), {})
+    assert hud.crash_banner.getText() == ""
+    assert hud.crash_summary.getText() == ""
+
+
+def test_crashed_hud_cockpit_layout(base):
+    hud = Hud(base)
+    hud.set_cockpit_layout(0.45, 0.0)
+    hud.update(sample(crashed=True, crash_reason="terrain_strike"), {})
+    assert "TERRAIN STRIKE" in hud.crash_banner.getText()
+    assert hud.crash_summary.getText()
+    hud.set_cockpit_layout(None)
+    hud.update(sample(crashed=False), {})
+    assert hud.crash_banner.getText() == ""
 
 
 def test_helpers():
+    assert format_crash_reason("gear_up_landing") == "GEAR UP LANDING"
     assert wrap_heading(-10) == 350
     assert heading_label(90) == "09" and heading_label(-10) == "35" and heading_label(360) == "00"
     assert flight_path_angle_deg(0, 0) == 0

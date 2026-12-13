@@ -22,6 +22,7 @@ from panda3d.core import (
     LineSegs, NodePath, TextNode, TransparencyAttrib,
 )
 
+from .hud import format_crash_reason
 from .types import AircraftState
 
 M_TO_FT = 3.280839895
@@ -754,7 +755,8 @@ class CockpitOverlay(DirectObject):
         u[1].set(f"ALT {state.alt_msl_m * M_TO_FT:6.0f} FT")
         flags = []
         if state.crashed:
-            flags.append("CRASHED")
+            reason = str(info.get("crash_reason") or getattr(state, "crash_reason", "") or "")
+            flags.append(f"CRASH:{format_crash_reason(reason)}")
         if info.get("paused"):
             flags.append("PAUSED")
         u[2].set(" ".join(flags) or f"IAS {state.ias_kts:3.0f}  G {state.g_load:3.1f}")

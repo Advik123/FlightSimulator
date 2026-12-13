@@ -8,6 +8,7 @@ Q/E             yaw left/right
 [ / ] or Home/End  pitch trim down / up (a 1-G bias while autotrim is on)
 T               1-G autotrim toggle
 Y               roll (bank) hold toggle
+L               auto-land toggle (virtual runway along current heading)
 Shift / +       throttle up (held, ramps)
 Ctrl / -        throttle down (held, ramps)
 Tab             afterburner toggle
@@ -101,6 +102,7 @@ class InputManager:
         self._autotrim = self._autotrim_default
         self._rollhold_default = bool((cfg.get("flight", {}) or {}).get("roll_hold", True))
         self._rollhold = self._rollhold_default
+        self._autoland = False
         self._tune = dict(DEFAULTS)
         for key in DEFAULTS:
             if key in inp:
@@ -158,6 +160,7 @@ class InputManager:
             ("h", self.request_hud_toggle),
             ("t", self.toggle_autotrim),
             ("y", self.toggle_rollhold),
+            ("l", self.toggle_autoland),
             ("escape", self.request_quit),
         ):
             accept(key, handler)
@@ -169,6 +172,10 @@ class InputManager:
     def set_throttle(self, value: float) -> None:
         """Set the throttle lever position (clamped to 0..1)."""
         self._throttle = clamp(float(value), 0.0, 1.0)
+
+    def set_afterburner(self, on: bool) -> None:
+        """Set afterburner toggle state (auto-land forces this off while engaged)."""
+        self._afterburner = bool(on)
 
     def reset_controls(self) -> None:
         """Return every control to its fresh-startup value (called on Reset).
@@ -184,6 +191,7 @@ class InputManager:
         self._pitch_trim = 0.0
         self._autotrim = self._autotrim_default
         self._rollhold = self._rollhold_default
+        self._autoland = False
         self._afterburner = False
         self._gear_down = True
         self._speedbrake_on = False
@@ -200,6 +208,15 @@ class InputManager:
     def toggle_rollhold(self) -> None:
         """Toggle the roll (bank) hold."""
         self._rollhold = not self._rollhold
+
+    def toggle_autoland(self) -> None:
+        """Toggle virtual-runway auto-land along current heading."""
+        if self._autoland:
+            self._autoland = False
+            self._afterburner = False
+        else:
+            self._afterburner = False
+            self._autoland = True
 
     def toggle_afterburner(self) -> None:
         """Toggle afterburner."""
@@ -518,19 +535,25 @@ class InputManager:
 
         pitch = clamp(pitch + self._pitch_trim, -1.0, 1.0)
 
+        if self._autoland and (abs(pitch) > 0.35 or abs(roll) > 0.35):
+            self._autoland = False
+            self._afterburner = False
+
+        ab = self._afterburner and not self._autoland
         reset, self._reset = self._reset, False
         return ControlInputs(
             pitch=pitch,
             roll=clamp(roll, -1.0, 1.0),
             yaw=clamp(yaw, -1.0, 1.0),
             throttle=self._throttle,
-            afterburner=self._afterburner,
+            afterburner=ab,
             gear_down=self._gear_down,
             brakes=clamp(self._brakes, 0.0, 1.0),
             speedbrake=clamp(self._speedbrake, 0.0, 1.0),
             pitch_trim=self._pitch_trim,
             autotrim=self._autotrim,
             roll_hold=self._rollhold,
+            autoland=self._autoland,
             paused=self._paused,
             reset=reset,
         )
