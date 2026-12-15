@@ -1,0 +1,31 @@
+---
+description: F-22 presentation vs F-16 JSBSim flight dynamics
+alwaysApply: true
+---
+
+# F-22 shell, F-16 flight model
+
+This simulator is an **F-22 Raptor experience** (3D glTF, HUD copy, package name `f22sim`, docs). **Default flight dynamics are not the bundled F-22 XML** — they use JSBSim's official built-in **F-16A** (`aircraft/f16`), including its fly-by-wire FCS.
+
+## Defaults and legacy switch
+
+| Layer | What runs |
+|-------|-----------|
+| Visuals / UX | F-22 (`F-22 Model/F22_Raptor_v3.glb`, F-22 branding) |
+| JSBSim aircraft | **`f16`** (`config.toml` `[flight]` default; `FlightModel` in `f22sim/flight.py`) |
+| Legacy option | `[flight] jsbsim_model = "f22"` loads bundled `f22sim/jsbsim_data/aircraft/f22/f22.xml` |
+
+Do not assume F-22 thrust, mass, or FCS limits when tuning or debugging unless `jsbsim_model = "f22"` is explicitly in scope.
+
+## Implications for code changes
+
+- **FCS property names and behavior** follow the F-16 model (e.g. speedbrake equality checks, trailing-edge flap deployment below ~250 kt). See `tests/test_flight.py` and `FlightModel` profile mapping in `f22sim/flight.py`.
+- **Pilot command shaping** (`FlightModel._apply_controls`, `[flight]` authority limits) is tuned for an F-22 *feel* on top of F-16 physics — see `docs/FLIGHT_TUNING.md`.
+- **Autotrim / roll-hold / autoland** are simulator layers; they interact with whichever JSBSim model is loaded.
+- When adding tests or docs, say "F-22 sim" for product context and name the **actual JSBSim model** (`f16` vs `f22`) for physics assertions.
+
+## References
+
+- `f22sim/flight.py` — model load order and `_ModelProfile` per aircraft
+- `docs/DETAILS.md` — architecture and `jsbsim_model` config
+- `f22sim/jsbsim_data/README.txt` — why bundled F-22 exists (lag fix), not the default path
