@@ -25,6 +25,7 @@ htmlcov/
 
 # Smoke / integration captures (main.py --smoke)
 screenshots_integration_*.png
+.crash_frames/
 
 # OS & editors
 .DS_Store
