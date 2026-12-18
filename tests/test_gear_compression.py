@@ -30,28 +30,50 @@ GEAR = ('Gear_Nose', 'Gear_L', 'Gear_R')
 
 
 def wheels():
+    # the nose gear is hidden once it is wholly inside the fuselage; measure it anyway
     glb = []
     for name in GEAR:
-        lo, _ = app.aircraft.find('**/' + name).get_tight_bounds(app.render)
+        node = app.aircraft.find('**/' + name)
+        was_hidden = node.is_hidden()
+        node.show()
+        lo, _ = node.get_tight_bounds(app.render)
+        if was_hidden:
+            node.hide()
         glb.append(lo.z - ground)
     proc = []
     for unit in app.aircraft.find_all_matches('**/ProceduralGear/gear_unit'):
+        was_hidden = unit.is_hidden()
+        unit.show()
         lo, _ = unit.get_tight_bounds(app.render)
+        if was_hidden:
+            unit.hide()
         proc.append(lo.z - ground)
     return glb, proc
 
 
 def body_low():
-    hidden = [app.aircraft.find('**/' + n) for n in GEAR + ('ProceduralGear',)]
-    for h in hidden:
-        h.hide()
-    lo, _ = app.aircraft.get_tight_bounds(app.render)
-    for h in hidden:
-        h.show()
-    return lo.z - ground
+    low = 9.0
+    for geom in app.aircraft.find_all_matches('**/+GeomNode'):
+        if 'Gear' in str(geom):
+            continue
+        lo, _ = geom.get_tight_bounds(app.render)
+        low = min(low, lo.z - ground)
+    return low
 
 
-worst = {{'low': 0.0, 'high': 0.0, 'pitch': 0.0}}
+def doors_low():
+    low = 9.0
+    for n in ('GearDoor_Nose_L', 'GearDoor_Nose_R'):
+        node = app.aircraft.find('**/' + n)
+        was_hidden = node.is_hidden()
+        node.show()
+        low = min(low, node.get_tight_bounds(app.render)[0].z - ground)
+        if was_hidden:
+            node.hide()
+    return low
+
+
+worst = {{'low': 0.0, 'high': 0.0, 'pitch': 0.0, 'doors': 9.0, 'skin': 9.0, 'nose': 9.0}}
 
 
 def run(seconds, controls, track=False):
@@ -60,10 +82,14 @@ def run(seconds, controls, track=False):
         app.advance(1 / 60)
         if track:
             glb, proc = wheels()
-            zs = glb + proc + [body_low()]
-            worst['low'] = min(worst['low'], min(zs))
+            skin = body_low()
+            doors = doors_low()
+            worst['low'] = min(worst['low'], min(glb + proc + [skin, doors]))
             worst['high'] = max(worst['high'], max(glb + proc))
             worst['pitch'] = min(worst['pitch'], app.state.pitch_deg)
+            worst['doors'] = min(worst['doors'], doors)
+            worst['skin'] = min(worst['skin'], skin)
+            worst['nose'] = min(worst['nose'], glb[0], proc[0])
 
 
 out = {{'rest': wheels()}}
@@ -72,7 +98,8 @@ while app.state.ias_kts < TARGET_KTS:
     run(1.0, burner)
 run(1.0, burner)
 out['rolling_pitch'] = app.state.pitch_deg
-run(4.0, ControlInputs(throttle=1.0, afterburner=True, brakes=1.0), track=True)
+PUSH = {push}
+run(4.0, ControlInputs(throttle=1.0, afterburner=True, brakes=0.0 if PUSH else 1.0, pitch=-1.0 if PUSH else 0.0), track=True)
 out['braking_comp'] = list(app.animator.strut_compression_m)
 out['braking_phys_comp'] = list(app.state.gear_compression_m)
 out['braking_on_ground'] = app.state.on_ground
@@ -86,9 +113,9 @@ print('RESULT' + json.dumps(out))
 """
 
 
-def _run_brake(target_kts):
+def _run_brake(target_kts, push=False):
     proc = subprocess.run(
-        [sys.executable, "-c", BRAKE_SCENARIO.format(target=target_kts)],
+        [sys.executable, "-c", BRAKE_SCENARIO.format(target=target_kts, push=push)],
         cwd=ROOT, capture_output=True, text=True, timeout=300,
     )
     line = next((ln for ln in proc.stdout.splitlines() if ln.startswith("RESULT")), None)
@@ -110,6 +137,19 @@ def test_braking_nose_down_keeps_drawn_nose_and_wheels_on_terrain(brake_run):
     assert r["worst"]["high"] < 0.05, r["worst"]
     for z in r["rest"][0] + r["rest"][1] + r["released"][0] + r["released"][1]:
         assert abs(z) < 0.05, r
+
+
+def test_full_nose_down_stick_at_400kt_keeps_nose_wheel_doors_and_skin_on_terrain():
+    r = _run_brake(400.0, push=True)
+    w = r["worst"]
+    assert r["braking_on_ground"] and w["pitch"] < -6.0       # really pitched nose-down on the ground
+    assert w["nose"] > -0.05, w                                # glTF and procedural nose wheel
+    assert w["doors"] > -0.02, w                               # nose gear doors
+    assert w["skin"] > -0.05, w                                # fuselage skin
+    assert w["high"] < 0.05, w                                 # no wheel hovering
+    assert w["low"] > -0.05, w
+    assert r["braking_comp"][0] > 0.9                          # nose strut telescoped deep into its bay
+    assert r["braking_root_z"] == pytest.approx(r["braking_cg_z"] - r["cg_height"] * 0.99, abs=0.03)
 
 
 def test_braking_compresses_nose_strut_and_does_not_lift_the_aircraft(brake_run):

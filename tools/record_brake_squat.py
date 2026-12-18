@@ -1,6 +1,6 @@
 """Render a side-view clip of the on-ground brake squat (accelerate, hold brakes, release).
 
-Usage: python tools/record_brake_squat.py OUT_DIR [TARGET_KTS]   (then encode OUT_DIR/f*.png with ffmpeg)
+Usage: python tools/record_brake_squat.py OUT_DIR [TARGET_KTS] [nosedown]   (then encode OUT_DIR/f*.png with ffmpeg)
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from panda3d.core import Filename, loadPrcFileData
 W, H, FPS = 1280, 720, 30
 
 
-def main(out_dir: str, target_kts: float = 120.0) -> int:
+def main(out_dir: str, target_kts: float = 120.0, nose_down: bool = False) -> int:
     loadPrcFileData("", f"window-type offscreen\nwin-size {W} {H}")
     from f22sim.app import SimApp
     from f22sim.config import load_config
@@ -59,6 +59,11 @@ def main(out_dir: str, target_kts: float = 120.0) -> int:
     while app.state.ias_kts < target_kts:
         record(0.5, burner)
     record(1.5, burner)
+    if nose_down:
+        record(4.0, ControlInputs(throttle=1.0, afterburner=True, pitch=-1.0))
+        record(3.0, ControlInputs())
+        print("frames", frame)
+        return 0
     record(3.0, ControlInputs(throttle=1.0, afterburner=True, brakes=1.0))
     record(1.0, burner)
     record(3.0, ControlInputs(throttle=1.0, afterburner=True, brakes=1.0))
@@ -68,4 +73,4 @@ def main(out_dir: str, target_kts: float = 120.0) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1] if len(sys.argv) > 1 else "/tmp/brake_frames", float(sys.argv[2]) if len(sys.argv) > 2 else 120.0))
+    raise SystemExit(main(sys.argv[1] if len(sys.argv) > 1 else "/tmp/brake_frames", float(sys.argv[2]) if len(sys.argv) > 2 else 120.0, "nosedown" in sys.argv[3:]))

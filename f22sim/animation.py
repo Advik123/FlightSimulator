@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from panda3d.core import LQuaternionf, LVector3f, NodePath, Vec3
 
-from f22sim.model import ProceduralGear, attach_procedural_gear
+from f22sim.model import NOSE_DOOR_CLEARANCE_M, NOSE_DOOR_HIDE_LIFT_M, NOSE_GEAR_INSIDE_HULL_M, ProceduralGear, attach_procedural_gear
 from f22sim.types import AircraftState
 
 log = logging.getLogger(__name__)
@@ -140,6 +140,7 @@ class _Part:
 
 # part-name -> (kind, motion keywords used to read the hinge_dir sign)
 _STRUT_INDEX = {"Gear_Nose": 0, "Gear_L": 1, "Gear_R": 2}   # order of AircraftState.gear_compression_m
+_NOSE_DOORS = ("GearDoor_Nose_L", "GearDoor_Nose_R")   # hang off the airframe; ride up once the squat exceeds their clearance
 
 _KINDS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "Stabilator_L": ("stab", ("down",)),
@@ -220,7 +221,7 @@ class SurfaceAnimator:
             name=gn.name, path=gn.path, node=np,
             rest_quat=LQuaternionf(np.getQuat()), axis=axis,
             extras=gn.extras, sign={kind: sign},
-            rest_pos=LVector3f(np.getPos()) if gn.name in _STRUT_INDEX else None,
+            rest_pos=LVector3f(np.getPos()) if gn.name in _STRUT_INDEX or gn.name in _NOSE_DOORS else None,
         )
         self.parts[gn.name] = part
 
@@ -335,6 +336,22 @@ class SurfaceAnimator:
                 continue
             offset = part.node.get_parent().get_relative_vector(self.root, Vec3(0.0, 0.0, comp[idx]))
             part.node.set_pos(part.rest_pos + offset)
+            if idx == 0:
+                if comp[0] > NOSE_GEAR_INSIDE_HULL_M:
+                    part.node.hide()
+                else:
+                    part.node.show()
+        lift = max(0.0, comp[0] - NOSE_DOOR_CLEARANCE_M)
+        for name in _NOSE_DOORS:
+            part = self.parts.get(name)
+            if part is None or part.rest_pos is None:
+                continue
+            offset = part.node.get_parent().get_relative_vector(self.root, Vec3(0.0, 0.0, lift))
+            part.node.set_pos(part.rest_pos + offset)
+            if lift > NOSE_DOOR_HIDE_LIFT_M:
+                part.node.hide()
+            else:
+                part.node.show()
 
     @property
     def strut_compression_m(self) -> Tuple[float, float, float]:

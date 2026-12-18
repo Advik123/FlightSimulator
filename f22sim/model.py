@@ -36,7 +36,10 @@ PROC_GEAR_MAIN_R = (0.92, -1.85, 0.0)
 WHEEL_RADIUS_M = 0.34
 STRUT_LENGTH_M = 1.18
 
-STRUT_STROKE_M = 0.7    # compression travel of a drawn strut from its static-rest pose
+STRUT_STROKE_M = 1.4    # compression travel from the static-rest pose; the wheel can sink fully into its bay
+NOSE_DOOR_HIDE_LIFT_M = 0.10     # doors lifted this far are inside the fuselage and are not drawn
+NOSE_DOOR_CLEARANCE_M = 0.75   # nose gear door bottom above the nose wheel's ground contact, gear down
+NOSE_GEAR_INSIDE_HULL_M = 0.95  # squat beyond which the whole nose gear is inside the fuselage and is not drawn
 STRUT_DROOP_M = 0.10    # extension travel beyond the static-rest pose (unloaded strut)
 GEAR_DOWN_POS = 0.95    # drawn struts compress only with the gear down and locked
 
@@ -252,7 +255,7 @@ class ProceduralGear:
         """``gear_extension`` 1 = down, 0 = up; ``compression_m`` per unit (nose, left, right), + = shorter."""
         ext = max(0.0, min(1.0, float(gear_extension)))
         tuck = 1.15
-        for (unit, strut), comp in zip(self._units, compression_m):
+        for idx, ((unit, strut), comp) in enumerate(zip(self._units, compression_m)):
             if ext <= 0.02:
                 unit.hide()
                 continue
@@ -261,6 +264,8 @@ class ProceduralGear:
             unit.set_scale(1.0, 1.0, scale_z)
             unit.set_z(tuck * (1.0 - ext) + comp * ext)
             strut.set_scale(1.0, 1.0, 1.0 / max(scale_z, 1e-3))
+            if idx == 0 and comp > NOSE_GEAR_INSIDE_HULL_M:
+                unit.hide()
 
 
 def attach_procedural_gear(aircraft_root: NodePath) -> ProceduralGear:
