@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from panda3d.core import LQuaternionf, LVector3f, NodePath, Vec3
 
-from f22sim.model import NOSE_DOOR_CLEARANCE_M, NOSE_DOOR_HIDE_LIFT_M, NOSE_GEAR_INSIDE_HULL_M, ProceduralGear, attach_procedural_gear
+from f22sim.model import NOSE_DOOR_CLEARANCE_M, ProceduralGear, attach_procedural_gear
 from f22sim.types import AircraftState
 
 log = logging.getLogger(__name__)
@@ -336,11 +336,6 @@ class SurfaceAnimator:
                 continue
             offset = part.node.get_parent().get_relative_vector(self.root, Vec3(0.0, 0.0, comp[idx]))
             part.node.set_pos(part.rest_pos + offset)
-            if idx == 0:
-                if comp[0] > NOSE_GEAR_INSIDE_HULL_M:
-                    part.node.hide()
-                else:
-                    part.node.show()
         lift = max(0.0, comp[0] - NOSE_DOOR_CLEARANCE_M)
         for name in _NOSE_DOORS:
             part = self.parts.get(name)
@@ -348,10 +343,6 @@ class SurfaceAnimator:
                 continue
             offset = part.node.get_parent().get_relative_vector(self.root, Vec3(0.0, 0.0, lift))
             part.node.set_pos(part.rest_pos + offset)
-            if lift > NOSE_DOOR_HIDE_LIFT_M:
-                part.node.hide()
-            else:
-                part.node.show()
 
     @property
     def strut_compression_m(self) -> Tuple[float, float, float]:

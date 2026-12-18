@@ -349,14 +349,16 @@ class FlightModel:
     def _set_brakes(self, cmd: float) -> None:
         self._set("fcs/left-brake-cmd-norm", cmd)
         self._set("fcs/right-brake-cmd-norm", cmd)
-        self._set("fcs/center-brake-cmd-norm", cmd * self._nose_brake_authority())
+        self._set("fcs/center-brake-cmd-norm", cmd * self._nose_squat_authority())
 
-    def _nose_brake_authority(self) -> float:
-        """Fade the nose-wheel brake out as the nose strut nears its working stroke.
+    def _nose_squat_authority(self) -> float:
+        """1 -> 0 as the nose strut squats through its working stroke.
 
-        JSBSim's F-16 nose strut has no bump stop and the nose gear is braked, so hard
-        braking at speed squats it by 0.7 m and pitches the jet to -10 deg, further than
-        the drawn F-22 can follow without its fuselage touching the ground.
+        JSBSim's F-16 nose strut has no bump stop, so hard braking or full nose-down
+        stick on the ground at speed squats it by 0.7-0.9 m and pitches the jet to
+        -9/-10 deg, further than the drawn F-22 nose gear can follow while staying outside
+        the fuselage. The nose brake and nose-down pilot pitch command fade out with squat,
+        which acts as the strut's stroke limit.
         """
         geom = self.gear_geometry
         comp = self._read_gear_compression_m()
@@ -856,6 +858,8 @@ class FlightModel:
             # Manual trim becomes a G-command bias in the autotrim loop, not a stick offset.
             stick = _clamp(stick - c.pitch_trim, -1.0, 1.0)
         pitch_cmd = self._shape_pitch_command(stick, ias)
+        if pitch_cmd < 0.0 and state.on_ground:
+            pitch_cmd *= self._nose_squat_authority()
         if dt > 0.0:
             self._run_autotrim(c, dt, stick)
         roll_cmd = self._shape_roll_command(_clamp(c.roll, -1.0, 1.0), ias)

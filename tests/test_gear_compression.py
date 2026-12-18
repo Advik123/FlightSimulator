@@ -30,24 +30,15 @@ GEAR = ('Gear_Nose', 'Gear_L', 'Gear_R')
 
 
 def wheels():
-    # the nose gear is hidden once it is wholly inside the fuselage; measure it anyway
     glb = []
     for name in GEAR:
         node = app.aircraft.find('**/' + name)
-        was_hidden = node.is_hidden()
-        node.show()
-        lo, _ = node.get_tight_bounds(app.render)
-        if was_hidden:
-            node.hide()
-        glb.append(lo.z - ground)
+        worst['hidden'] += int(node.is_hidden())
+        glb.append(node.get_tight_bounds(app.render)[0].z - ground)
     proc = []
     for unit in app.aircraft.find_all_matches('**/ProceduralGear/gear_unit'):
-        was_hidden = unit.is_hidden()
-        unit.show()
-        lo, _ = unit.get_tight_bounds(app.render)
-        if was_hidden:
-            unit.hide()
-        proc.append(lo.z - ground)
+        worst['hidden'] += int(unit.is_hidden())
+        proc.append(unit.get_tight_bounds(app.render)[0].z - ground)
     return glb, proc
 
 
@@ -65,15 +56,13 @@ def doors_low():
     low = 9.0
     for n in ('GearDoor_Nose_L', 'GearDoor_Nose_R'):
         node = app.aircraft.find('**/' + n)
-        was_hidden = node.is_hidden()
-        node.show()
+        worst['hidden'] += int(node.is_hidden())
         low = min(low, node.get_tight_bounds(app.render)[0].z - ground)
-        if was_hidden:
-            node.hide()
     return low
 
 
-worst = {{'low': 0.0, 'high': 0.0, 'pitch': 0.0, 'doors': 9.0, 'skin': 9.0, 'nose': 9.0}}
+worst = {{'low': 0.0, 'high': 0.0, 'pitch': 0.0, 'doors': 9.0, 'skin': 9.0, 'nose': 9.0, 'hidden': 0}}
+
 
 
 def run(seconds, controls, track=False):
@@ -142,13 +131,15 @@ def test_braking_nose_down_keeps_drawn_nose_and_wheels_on_terrain(brake_run):
 def test_full_nose_down_stick_at_400kt_keeps_nose_wheel_doors_and_skin_on_terrain():
     r = _run_brake(400.0, push=True)
     w = r["worst"]
-    assert r["braking_on_ground"] and w["pitch"] < -6.0       # really pitched nose-down on the ground
+    assert r["braking_on_ground"] and w["pitch"] < -3.0       # really pitched nose-down on the ground
+    assert w["hidden"] == 0, w                                 # nose wheel, doors and struts drawn throughout
     assert w["nose"] > -0.05, w                                # glTF and procedural nose wheel
-    assert w["doors"] > -0.02, w                               # nose gear doors
+    assert w["doors"] > 0.1, w                                 # nose gear doors stay clear of the ground
     assert w["skin"] > -0.05, w                                # fuselage skin
     assert w["high"] < 0.05, w                                 # no wheel hovering
     assert w["low"] > -0.05, w
-    assert r["braking_comp"][0] > 0.9                          # nose strut telescoped deep into its bay
+    assert r["braking_comp"][0] > 0.4                          # nose strut visibly squatted
+    assert w["pitch"] > -6.5, w                                # nose strut stroke limit holds the pitch
     assert r["braking_root_z"] == pytest.approx(r["braking_cg_z"] - r["cg_height"] * 0.99, abs=0.03)
 
 
