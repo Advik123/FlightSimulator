@@ -53,6 +53,8 @@ MAX_FRAME_DT_S = 0.1          # longest wall dt we try to simulate in one call
 MAX_SURFACE_DEFLECTION_TEF_DEG = 30.0
 F16_MAX_AILERON_RAD = 0.375
 GROUND_SETTLE_S = 3.0
+NOSE_SQUAT_FADE_START_M = 0.25   # nose strut squat where the nose brake starts to fade out
+NOSE_SQUAT_FADE_END_M = 0.40     # ... and is fully released
 TRIM_ITERATIONS = 6
 TRIM_RUN_S = 3.0
 G_FPS2 = 32.174
@@ -347,7 +349,22 @@ class FlightModel:
     def _set_brakes(self, cmd: float) -> None:
         self._set("fcs/left-brake-cmd-norm", cmd)
         self._set("fcs/right-brake-cmd-norm", cmd)
-        self._set("fcs/center-brake-cmd-norm", cmd)
+        self._set("fcs/center-brake-cmd-norm", cmd * self._nose_brake_authority())
+
+    def _nose_brake_authority(self) -> float:
+        """Fade the nose-wheel brake out as the nose strut nears its working stroke.
+
+        JSBSim's F-16 nose strut has no bump stop and the nose gear is braked, so hard
+        braking at speed squats it by 0.7 m and pitches the jet to -10 deg, further than
+        the drawn F-22 can follow without its fuselage touching the ground.
+        """
+        geom = self.gear_geometry
+        comp = self._read_gear_compression_m()
+        if geom is None or comp is None:
+            return 1.0
+        squat = comp[0] - geom.rest_compression_m[0]
+        span = NOSE_SQUAT_FADE_END_M - NOSE_SQUAT_FADE_START_M
+        return _clamp((NOSE_SQUAT_FADE_END_M - squat) / span, 0.0, 1.0)
 
     # ------------------------------------------------------------------ reset
     def reset(

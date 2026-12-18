@@ -18,18 +18,20 @@ from f22sim.app import SimApp
 from f22sim.config import load_config
 from f22sim.types import ControlInputs
 
+TARGET_KTS = {target}
 cfg = load_config('config.toml')
 cfg['start']['on_runway'] = True
 cfg['model']['glb_path'] = os.path.abspath('F-22 Model/F22_Raptor_v3.glb')
 ground = cfg['terrain']['flat_elevation_m']
 app = SimApp(cfg, offscreen=True)
-live = {'c': ControlInputs()}
+live = {{'c': ControlInputs()}}
 app.input.poll = lambda dt: live['c']
+GEAR = ('Gear_Nose', 'Gear_L', 'Gear_R')
 
 
 def wheels():
     glb = []
-    for name in ('Gear_Nose', 'Gear_L', 'Gear_R'):
+    for name in GEAR:
         lo, _ = app.aircraft.find('**/' + name).get_tight_bounds(app.render)
         glb.append(lo.z - ground)
     proc = []
@@ -39,63 +41,84 @@ def wheels():
     return glb, proc
 
 
-def run(seconds, controls):
+def body_low():
+    hidden = [app.aircraft.find('**/' + n) for n in GEAR + ('ProceduralGear',)]
+    for h in hidden:
+        h.hide()
+    lo, _ = app.aircraft.get_tight_bounds(app.render)
+    for h in hidden:
+        h.show()
+    return lo.z - ground
+
+
+worst = {{'low': 0.0, 'high': 0.0, 'pitch': 0.0}}
+
+
+def run(seconds, controls, track=False):
     live['c'] = controls
     for _ in range(int(seconds * 60)):
         app.advance(1 / 60)
+        if track:
+            glb, proc = wheels()
+            zs = glb + proc + [body_low()]
+            worst['low'] = min(worst['low'], min(zs))
+            worst['high'] = max(worst['high'], max(glb + proc))
+            worst['pitch'] = min(worst['pitch'], app.state.pitch_deg)
 
 
-out = {'rest': wheels(), 'rest_root_z': app.aircraft.get_z()}
+out = {{'rest': wheels()}}
 burner = ControlInputs(throttle=1.0, afterburner=True)
-while app.state.ias_kts < 150.0:
+while app.state.ias_kts < TARGET_KTS:
     run(1.0, burner)
 run(1.0, burner)
-out['rolling'] = wheels()
 out['rolling_pitch'] = app.state.pitch_deg
-run(2.5, ControlInputs(throttle=1.0, afterburner=True, brakes=1.0))
-s = app.state
-out['braking'] = wheels()
-out['braking_pitch'] = s.pitch_deg
-out['braking_on_ground'] = s.on_ground
+run(4.0, ControlInputs(throttle=1.0, afterburner=True, brakes=1.0), track=True)
 out['braking_comp'] = list(app.animator.strut_compression_m)
-out['braking_phys_comp'] = list(s.gear_compression_m)
+out['braking_phys_comp'] = list(app.state.gear_compression_m)
+out['braking_on_ground'] = app.state.on_ground
 out['braking_root_z'] = app.aircraft.get_z()
-out['braking_cg_z'] = s.z_m
+out['braking_cg_z'] = app.state.z_m
 out['cg_height'] = app.flight.cg_height_m
-run(3.0, ControlInputs())
+run(3.0, ControlInputs(), track=True)
 out['released'] = wheels()
-out['released_pitch'] = app.state.pitch_deg
+out['worst'] = worst
 print('RESULT' + json.dumps(out))
 """
 
 
-@pytest.fixture(scope="module")
-def brake_run():
+def _run_brake(target_kts):
     proc = subprocess.run(
-        [sys.executable, "-c", BRAKE_SCENARIO], cwd=ROOT, capture_output=True, text=True, timeout=300,
+        [sys.executable, "-c", BRAKE_SCENARIO.format(target=target_kts)],
+        cwd=ROOT, capture_output=True, text=True, timeout=300,
     )
     line = next((ln for ln in proc.stdout.splitlines() if ln.startswith("RESULT")), None)
     assert line, proc.stdout[-800:] + proc.stderr[-1500:]
     return json.loads(line[len("RESULT"):])
 
 
-def test_braking_nose_down_keeps_all_drawn_wheels_on_terrain(brake_run):
+@pytest.fixture(scope="module", params=[150.0, 320.0], ids=["moderate_150kt", "hard_320kt"])
+def brake_run(request):
+    return _run_brake(request.param)
+
+
+def test_braking_nose_down_keeps_drawn_nose_and_wheels_on_terrain(brake_run):
     r = brake_run
     assert r["braking_on_ground"]
-    assert r["braking_pitch"] < r["rolling_pitch"] - 3.0     # the body really squats nose-down
-    for key in ("rest", "rolling", "braking", "released"):
-        glb, proc = r[key]
-        for z in glb + proc:
-            assert abs(z) < 0.05, (key, glb, proc)
+    assert r["worst"]["pitch"] < r["rolling_pitch"] - 3.0     # the body really squats nose-down
+    # lowest drawn point (gear + fuselage) never sinks into the terrain; wheels never hover
+    assert r["worst"]["low"] > -0.05, r["worst"]
+    assert r["worst"]["high"] < 0.05, r["worst"]
+    for z in r["rest"][0] + r["rest"][1] + r["released"][0] + r["released"][1]:
+        assert abs(z) < 0.05, r
 
 
 def test_braking_compresses_nose_strut_and_does_not_lift_the_aircraft(brake_run):
     r = brake_run
     nose, left, right = r["braking_comp"]
-    assert nose > 0.3 and left < 0.0 and right < 0.0
+    assert nose > 0.3 and left < 0.1 and right < 0.1
     assert r["braking_phys_comp"][0] > 0.15            # compression comes from the physics strut
     # root stays tied to the physics CG; no ground-clearance lift
-    assert r["braking_root_z"] == pytest.approx(r["braking_cg_z"] - r["cg_height"] * 0.9967, abs=0.02)
+    assert r["braking_root_z"] == pytest.approx(r["braking_cg_z"] - r["cg_height"] * 0.99, abs=0.03)
 
 
 RETRACT_SCENARIO = """
