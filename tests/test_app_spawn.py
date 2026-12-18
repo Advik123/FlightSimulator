@@ -34,20 +34,16 @@ def check_on_runway(tag):
     from panda3d.core import Vec3
 
     from f22sim.attitude import jsbsim_to_pose_quat
-    from f22sim.model import PROC_GEAR_MAIN_L, PROC_GEAR_MAIN_R, PROC_GEAR_NOSE, wheel_clearance_deficit_m
+    from f22sim.model import PROC_GEAR_MAIN_L, PROC_GEAR_MAIN_R, PROC_GEAR_NOSE, drawn_strut_compression_m
 
     s = app.state
     cg = float(getattr(app.flight, 'cg_height_m', 0.0) or 0.0)
     quat = jsbsim_to_pose_quat(s.heading_deg, s.pitch_deg, s.roll_deg)
     root = Vec3(s.x_m, s.y_m, s.z_m) - quat.xform(Vec3(0.0, 0.0, cg))
-    if s.gear_pos > 0.5 and s.on_ground and cg > 0.0:
-        root.z += wheel_clearance_deficit_m(
-            s.x_m, s.y_m, s.z_m, cg, s.heading_deg, s.pitch_deg, s.roll_deg,
-            app.terrain.height_at, s.gear_pos,
-        )
+    comp = drawn_strut_compression_m(s, app.flight.gear_geometry)
     min_wheel = float('inf')
-    for wx, wy, wz in (PROC_GEAR_NOSE, PROC_GEAR_MAIN_L, PROC_GEAR_MAIN_R):
-        w = quat.xform(Vec3(wx, wy, wz))
+    for (wx, wy, wz), c in zip((PROC_GEAR_NOSE, PROC_GEAR_MAIN_L, PROC_GEAR_MAIN_R), comp):
+        w = quat.xform(Vec3(wx, wy, wz + c))
         min_wheel = min(min_wheel, root.z + w.z)
     assert min_wheel >= ground - 0.01, (tag, min_wheel - ground)
     assert abs(s.roll_deg) < 0.1 and abs(s.pitch_deg) < 0.5, (tag, s.pitch_deg, s.roll_deg)

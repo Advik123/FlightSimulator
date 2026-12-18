@@ -22,7 +22,7 @@ from f22sim import fallbacks
 from f22sim.attitude import jsbsim_to_pose_quat
 from f22sim.camera import CameraRig
 from f22sim.config import load_config
-from f22sim.model import load_aircraft, wheel_clearance_deficit_m
+from f22sim.model import drawn_strut_compression_m, load_aircraft
 from f22sim.terrain import create_terrain
 from f22sim.types import ControlInputs
 
@@ -212,7 +212,7 @@ class SimApp(ShowBase):
             self.hud.set_visible(True)
         self._pose_aircraft()
         if self.animator is not None:
-            self.animator.apply(self.state, 0.0)
+            self.animator.apply(self.state, 0.0, self._drawn_strut_compression())
 
     def _sync_input_throttle(self, on_ground: bool) -> None:
         """Start the throttle at the flight model's trim value so neutral controls hold level flight."""
@@ -222,26 +222,17 @@ class SimApp(ShowBase):
         trim = max(0.0, min(1.0, float(trim)))
         self.input.set_throttle(trim)
 
+    def _drawn_strut_compression(self) -> tuple[float, float, float]:
+        if self.state.crashed:
+            return (0.0, 0.0, 0.0)
+        return drawn_strut_compression_m(self.state, getattr(self.flight, "gear_geometry", None))
+
     def _pose_aircraft(self) -> None:
         s = self.state
         cg = float(getattr(self.flight, "cg_height_m", 0.0) or 0.0)
         quat = jsbsim_to_pose_quat(s.heading_deg, s.pitch_deg, s.roll_deg)
         cg_world = Vec3(s.x_m, s.y_m, s.z_m)
         root = cg_world - quat.xform(Vec3(0.0, 0.0, cg))
-        if s.gear_pos > 0.5 and s.on_ground and cg > 0.0 and not s.crashed:
-            lift = wheel_clearance_deficit_m(
-                s.x_m,
-                s.y_m,
-                s.z_m,
-                cg,
-                s.heading_deg,
-                s.pitch_deg,
-                s.roll_deg,
-                self.terrain.height_at,
-                s.gear_pos,
-            )
-            if lift > 0.0:
-                root.z += lift
         self.aircraft.set_pos(root)
         self.aircraft.set_quat(quat)
 
@@ -281,7 +272,7 @@ class SimApp(ShowBase):
 
         self._pose_aircraft()
         if self.animator is not None:
-            self.animator.apply(self.state, 0.0 if self.paused else dt)
+            self.animator.apply(self.state, 0.0 if self.paused else dt, self._drawn_strut_compression())
         self.camera_rig.update(dt, self.state)
         self._sync_cockpit()
         self._update_contact_shadow()

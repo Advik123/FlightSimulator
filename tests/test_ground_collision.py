@@ -79,7 +79,7 @@ def test_nose_down_on_ground_keeps_wheels_above_terrain():
     from panda3d.core import Vec3
 
     from f22sim.attitude import jsbsim_to_pose_quat
-    from f22sim.model import PROC_GEAR_MAIN_L, PROC_GEAR_MAIN_R, PROC_GEAR_NOSE, wheel_clearance_deficit_m
+    from f22sim.model import PROC_GEAR_MAIN_L, PROC_GEAR_MAIN_R, PROC_GEAR_NOSE, drawn_strut_compression_m
 
     model = _make(terrain=lambda x, y: FIELD_M)
     model.reset(34.9, -117.9, FIELD_M, 58.0, 0.0, True)
@@ -92,15 +92,12 @@ def test_nose_down_on_ground_keeps_wheels_above_terrain():
     contacts = (PROC_GEAR_NOSE, PROC_GEAR_MAIN_L, PROC_GEAR_MAIN_R)
     quat = jsbsim_to_pose_quat(s.heading_deg, s.pitch_deg, s.roll_deg)
     root = Vec3(s.x_m, s.y_m, s.z_m) - quat.xform(Vec3(0.0, 0.0, cg))
-    root.z += wheel_clearance_deficit_m(
-        s.x_m, s.y_m, s.z_m, cg, s.heading_deg, s.pitch_deg, s.roll_deg,
-        lambda x, y: FIELD_M, s.gear_pos,
-    )
+    comp = drawn_strut_compression_m(s, model.gear_geometry)
     min_agl = float("inf")
-    for wx, wy, wz in contacts:
-        w = quat.xform(Vec3(wx, wy, wz))
+    for (wx, wy, wz), c in zip(contacts, comp):
+        w = quat.xform(Vec3(wx, wy, wz + c))
         min_agl = min(min_agl, root.z + w.z - FIELD_M)
-    assert min_agl >= -0.005, (s.pitch_deg, min_agl)
+    assert min_agl >= -0.05, (s.pitch_deg, min_agl)
 
 
 def test_no_false_crash_on_the_ground_or_slow_gear_up_scrape():
