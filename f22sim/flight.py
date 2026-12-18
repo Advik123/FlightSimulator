@@ -21,12 +21,13 @@ import os
 from typing import Any, Callable, Optional
 
 import jsbsim
+import numpy as np
 
 from f22sim.attitude import wrap_angle_deg
 from f22sim.rollhold import ROLLHOLD_DEFAULTS, RollHold, RollHoldInputs
 from f22sim.autoland import AutoLand, AutoLandInputs
 from f22sim.autotrim import AUTOTRIM_DEFAULTS, AutotrimInputs, PitchAutotrim
-from f22sim.types import AircraftState, ControlInputs
+from f22sim.types import AircraftState, ControlInputs, GearGeometry
 
 log = logging.getLogger("f22sim.flight")
 
@@ -168,6 +169,8 @@ class FlightModel:
         self.model_source: str = ""
         self.trim_info: dict = {}
         self.cg_height_m: float = 0.0   # CG height above the wheel contact plane
+        self.gear_geometry: Optional[GearGeometry] = None   # static-rest reference for strut compression
+        self._gear_units: Optional[tuple[int, int, int]] = None   # JSBSim unit index: nose, left, right
         self._fdm: Optional[jsbsim.FGFDMExec] = None
         self._root: str = ""
         self._profile: _ModelProfile = _F16_PROFILE
@@ -374,6 +377,8 @@ class FlightModel:
         self._last_reset = (lat, lon, alt_msl_m, heading_deg, speed_kts, on_ground)
         x, y = self._frame.to_local(lat, lon)
         terrain_m = self._terrain_at(x, y)
+        if not on_ground:
+            self._ensure_gear_geometry(lat, lon, terrain_m, heading_deg)
         if on_ground:
             self._reset_on_ground(lat, lon, terrain_m, heading_deg, speed_kts)
         else:
@@ -465,6 +470,67 @@ class FlightModel:
         self.cg_height_m = max(0.0, f["position/h-agl-ft"] * FT_TO_M)
         self._ground_offset_m = self.cg_height_m
         self.trim_info = {"mode": "ground", "settled_s": GROUND_SETTLE_S}
+        self._capture_gear_geometry()
+
+    def _find_gear_units(self) -> Optional[tuple[int, int, int]]:
+        """JSBSim indices of the nose, left-main and right-main BOGEY units."""
+        f = self._fdm
+        units = f.get_ground_reactions()
+        bogeys: list[tuple[int, float, float]] = []
+        for i in range(int(f["gear/num-units"])):
+            try:
+                f[f"gear/unit[{i}]/compression-ft"]
+                f[f"gear/unit[{i}]/AGL-ft"]
+            except KeyError:
+                continue
+            fwd, right = self._gear_unit_offset_m(units.get_gear_unit(i))
+            bogeys.append((i, fwd, right))
+        if len(bogeys) != 3:
+            return None
+        nose = max(bogeys, key=lambda b: b[1])
+        mains = sorted((b for b in bogeys if b is not nose), key=lambda b: b[2])
+        return nose[0], mains[0][0], mains[1][0]
+
+    def _gear_unit_offset_m(self, unit: Any) -> tuple[float, float]:
+        """(forward, right) offset in metres of a gear unit from the CG (JSBSim structural frame is aft/right/up)."""
+        loc = np.asarray(unit.get_location(), dtype=float).ravel()
+        sx, sy = float(loc[0]), float(loc[1])
+        cg_x_in = self._get("inertia/cg-x-in")
+        return -(sx - cg_x_in) * 0.0254, sy * 0.0254
+
+    def _read_gear_compression_m(self) -> Optional[tuple[float, ...]]:
+        if self._gear_units is None:
+            return None
+        return tuple(self._get(f"gear/unit[{i}]/compression-ft") * FT_TO_M for i in self._gear_units)
+
+    def _capture_gear_geometry(self) -> None:
+        """Record the settled on-ground pose and strut compression as the drawn gear's rest reference."""
+        self._gear_units = self._find_gear_units()
+        self.gear_geometry = None
+        if self._gear_units is None:
+            return
+        comp = self._read_gear_compression_m()
+        units = self._fdm.get_ground_reactions()
+        contacts = tuple(self._gear_unit_offset_m(units.get_gear_unit(i)) for i in self._gear_units)
+        self.gear_geometry = GearGeometry(
+            contacts_m=contacts,
+            rest_compression_m=tuple(comp),
+            rest_pitch_deg=self._get("attitude/theta-deg"),
+            rest_roll_deg=self._get("attitude/phi-deg"),
+        )
+
+    def _ensure_gear_geometry(self, lat: float, lon: float, terrain_m: float, heading_deg: float) -> None:
+        """Measure the static-rest gear reference on a scratch FDM when no ground reset has done so yet."""
+        if self.gear_geometry is not None:
+            return
+        live = self._fdm
+        saved = (self.cg_height_m, self._ground_offset_m, self.trim_info, self._missing.copy())
+        try:
+            self._fdm = self._load_fdm(self._root, self.model_name_used)
+            self._reset_on_ground(lat, lon, terrain_m, heading_deg, 0.0)
+        finally:
+            self._fdm = live
+            self.cg_height_m, self._ground_offset_m, self.trim_info, self._missing = saved
 
     def _reset_airborne(
         self, lat: float, lon: float, alt_m: float, terrain_m: float,
@@ -913,6 +979,22 @@ class FlightModel:
         return self._crash_details
 
     # ------------------------------------------------------------------ state
+    def _gear_strut_state(self) -> tuple[tuple[float, float, float], tuple[bool, bool, bool]]:
+        """Strut compression (m, vs static rest) and weight-on-wheels for nose, left and right main."""
+        zero = ((0.0, 0.0, 0.0), (False, False, False))
+        geom = self.gear_geometry
+        comp = self._read_gear_compression_m()
+        if geom is None or comp is None or self._gear_units is None:
+            return zero
+        if self._get("gear/gear-pos-norm", 1.0) < 0.95:
+            return zero
+        loaded = tuple(self._get(f"gear/unit[{i}]/WOW") > 0.5 for i in self._gear_units)
+        delta = tuple(
+            _finite(c - c0, 0.0) if wow else 0.0
+            for c, c0, wow in zip(comp, geom.rest_compression_m, loaded)
+        )
+        return delta, loaded  # type: ignore[return-value]
+
     def _read_state(self) -> AircraftState:
         g = self._get
         p = self._profile
@@ -944,6 +1026,7 @@ class FlightModel:
             nozzle = _clamp(tvc_val, -1.0, 1.0)
         vs_fpm = self._read_vs_fpm()
         ias_kts = self._read_indicated_airspeed_kts(on_ground, aoa_raw)
+        gear_compression, gear_loaded = self._gear_strut_state()
         state = AircraftState(
             lat_deg=lat,
             lon_deg=lon,
@@ -977,6 +1060,8 @@ class FlightModel:
             nozzle_pitch=nozzle,
             speedbrake=_clamp(g("fcs/speedbrake-pos-norm"), 0.0, 1.0),
             gear_pos=_clamp(g("gear/gear-pos-norm", 1.0), 0.0, 1.0),
+            gear_compression_m=gear_compression,
+            gear_loaded=gear_loaded,
             sim_time_s=self._sim_time,
         )
         self._evaluate_landing_crash(state)

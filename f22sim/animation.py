@@ -21,7 +21,7 @@ import struct
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from panda3d.core import LQuaternionf, LVector3f, NodePath
+from panda3d.core import LQuaternionf, LVector3f, NodePath, Vec3
 
 from f22sim.model import ProceduralGear, attach_procedural_gear
 from f22sim.types import AircraftState
@@ -31,6 +31,8 @@ log = logging.getLogger(__name__)
 SURFACE_RATE_DPS = 60.0
 GEAR_CYCLE_S = 5.0
 DOOR_PHASE = 0.1  # fraction of the gear cycle spent opening/closing doors
+STRUT_RATE_MPS = 3.0  # how fast a drawn strut may telescope
+STRUT_FULL_EXT = 0.9  # strut compression fades out as the gear leaves this extension
 
 MAX_STABILATOR_DEG = 25.0
 MAX_AILERON_DEG = 20.0
@@ -132,10 +134,13 @@ class _Part:
     extras: Dict[str, Any]
     sign: Dict[str, float]
     angle: float = 0.0
+    rest_pos: Optional[LVector3f] = None
     history: List[float] = field(default_factory=list)
 
 
 # part-name -> (kind, motion keywords used to read the hinge_dir sign)
+_STRUT_INDEX = {"Gear_Nose": 0, "Gear_L": 1, "Gear_R": 2}   # order of AircraftState.gear_compression_m
+
 _KINDS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "Stabilator_L": ("stab", ("down",)),
     "Stabilator_R": ("stab", ("down",)),
@@ -172,6 +177,7 @@ class SurfaceAnimator:
         self.parts: Dict[str, _Part] = {}
         self.missing: List[str] = []
         self._gear_extension = 1.0  # 1 = down & locked, 0 = up & doors closed
+        self._strut_comp = [0.0, 0.0, 0.0]   # drawn strut compression (m), rate limited
         self._gear_initialised = False
         self._proc_gear: ProceduralGear = attach_procedural_gear(aircraft_root)
         for gn in self.nodes:
@@ -182,6 +188,7 @@ class SurfaceAnimator:
         """Forget all motion history: the next ``apply`` snaps surfaces and gear to the state."""
         self._gear_initialised = False
         self._gear_extension = 1.0
+        self._strut_comp = [0.0, 0.0, 0.0]
 
     def _find(self, gn: GltfNode) -> Optional[NodePath]:
         """Resolve a glTF node in the Panda tree using its parent chain."""
@@ -213,6 +220,7 @@ class SurfaceAnimator:
             name=gn.name, path=gn.path, node=np,
             rest_quat=LQuaternionf(np.getQuat()), axis=axis,
             extras=gn.extras, sign={kind: sign},
+            rest_pos=LVector3f(np.getPos()) if gn.name in _STRUT_INDEX else None,
         )
         self.parts[gn.name] = part
 
@@ -277,11 +285,18 @@ class SurfaceAnimator:
         q.setFromAxisAngle(angle, part.axis)
         return q * part.rest_quat
 
-    def apply(self, state: AircraftState, dt: float) -> None:
+    def apply(
+        self,
+        state: AircraftState,
+        dt: float,
+        gear_compression_m: Optional[Sequence[float]] = None,
+    ) -> None:
         """Move all parts toward the targets implied by ``state``.
 
         Surfaces are rate limited to ``SURFACE_RATE_DPS``; the gear sequence
         takes ``GEAR_CYCLE_S`` seconds (doors open, gear swings, doors close).
+        ``gear_compression_m`` (nose, left, right; + = strut shorter) slides each
+        gear unit up its strut; omitted means the rest pose.
         """
         dt = max(0.0, float(dt))
         gear_target = _clamp(state.gear_pos, 0.0, 1.0)
@@ -301,4 +316,27 @@ class SurfaceAnimator:
             else:
                 part.angle = _step(part.angle, tgt, SURFACE_RATE_DPS * dt)
             part.node.setQuat(self._rotated(part, part.angle))
-        self._proc_gear.update(self._gear_extension)
+        comp_target = tuple(gear_compression_m) if gear_compression_m is not None else (0.0, 0.0, 0.0)
+        for i in range(3):
+            if first:
+                self._strut_comp[i] = comp_target[i]
+            else:
+                self._strut_comp[i] = _step(self._strut_comp[i], comp_target[i], STRUT_RATE_MPS * dt)
+        fade = _clamp((self._gear_extension - STRUT_FULL_EXT) / (1.0 - STRUT_FULL_EXT), 0.0, 1.0)
+        comp = [c * fade for c in self._strut_comp]
+        self._slide_gear_units(comp)
+        self._proc_gear.update(self._gear_extension, comp)
+
+    def _slide_gear_units(self, comp: Sequence[float]) -> None:
+        """Translate each glTF gear unit along the aircraft's up axis by its strut compression."""
+        for name, idx in _STRUT_INDEX.items():
+            part = self.parts.get(name)
+            if part is None or part.rest_pos is None:
+                continue
+            offset = part.node.get_parent().get_relative_vector(self.root, Vec3(0.0, 0.0, comp[idx]))
+            part.node.set_pos(part.rest_pos + offset)
+
+    @property
+    def strut_compression_m(self) -> Tuple[float, float, float]:
+        """Current drawn compression (nose, left, right) before the retraction fade."""
+        return tuple(self._strut_comp)  # type: ignore[return-value]

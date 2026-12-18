@@ -13,10 +13,12 @@ import logging
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Optional, Sequence
 
 import numpy as np
 from panda3d.core import Filename, Geom, GeomNode, GeomTriangles, GeomVertexData, GeomVertexFormat, GeomVertexWriter, LMatrix4f, NodePath, Vec3
+
+from f22sim.types import AircraftState, GearGeometry
 
 log = logging.getLogger("f22sim.model")
 
@@ -34,45 +36,51 @@ PROC_GEAR_MAIN_R = (0.92, -1.85, 0.0)
 WHEEL_RADIUS_M = 0.34
 STRUT_LENGTH_M = 1.18
 
-_GEAR_CONTACTS = (PROC_GEAR_NOSE, PROC_GEAR_MAIN_L, PROC_GEAR_MAIN_R)
-TerrainFn = Callable[[float, float], float]
+STRUT_STROKE_M = 0.7    # compression travel of a drawn strut from its static-rest pose
+STRUT_DROOP_M = 0.10    # extension travel beyond the static-rest pose (unloaded strut)
+GEAR_DOWN_POS = 0.95    # drawn struts compress only with the gear down and locked
+
+# (right, forward) of the drawn nose, left main and right main wheels
+_DRAWN_CONTACTS = tuple((p[0], p[1]) for p in (PROC_GEAR_NOSE, PROC_GEAR_MAIN_L, PROC_GEAR_MAIN_R))
 
 
-def wheel_clearance_deficit_m(
-    cg_x: float,
-    cg_y: float,
-    cg_z_msl: float,
-    cg_height_m: float,
-    heading_deg: float,
-    pitch_deg: float,
-    roll_deg: float,
-    terrain_height_fn: TerrainFn,
-    gear_extension: float = 1.0,
-) -> float:
-    """Metres to raise the CG (MSL) so all wheel contacts rest on the terrain.
+def drawn_strut_compression_m(
+    state: AircraftState,
+    geometry: Optional[GearGeometry],
+) -> tuple[float, float, float]:
+    """Compression (m) of the drawn nose, left and right gear struts; positive = strut shorter.
 
-    Uses the F-22 visual gear layout; only applied with gear extended and a
-  valid ``cg_height_m`` from the on-ground settle.
+    The physics strut compression (JSBSim bogey units, relative to static rest) is
+    transferred to the drawn wheel positions: a wheel that stays on the ground while
+    the body pitches or rolls about the rest pose must telescope by the vertical
+    motion its attach point would otherwise have, and the drawn wheelbase and track
+    differ from the physics gear spacing. A strut that is not carrying weight hangs
+    at full droop. The last two terms seat the drawn wheels on the ground at the
+    (slightly nose-low) static-rest attitude, where the model root is placed with the
+    CG straight above the wheel plane. Airborne or with the gear not down the
+    drawn gear keeps its extended rest pose.
     """
-    if gear_extension < 0.95 or cg_height_m <= 1e-6:
-        return 0.0
-    from f22sim.attitude import jsbsim_to_pose_quat
-
-    quat = jsbsim_to_pose_quat(heading_deg, pitch_deg, roll_deg)
-    min_clear = float("inf")
-    for wx, wy, _ in _GEAR_CONTACTS:
-        delta = quat.xform(Vec3(wx, wy, -cg_height_m))
-        wx_w = cg_x + delta.x
-        wy_w = cg_y + delta.y
-        wz_w = cg_z_msl + delta.z
-        try:
-            ground = float(terrain_height_fn(wx_w, wy_w))
-        except Exception:  # noqa: BLE001
-            ground = float(terrain_height_fn(cg_x, cg_y))
-        min_clear = min(min_clear, wz_w - ground)
-    if not math.isfinite(min_clear) or min_clear >= 0.0:
-        return 0.0
-    return -min_clear
+    if geometry is None or state.gear_pos < GEAR_DOWN_POS or not state.on_ground:
+        return (0.0, 0.0, 0.0)
+    d_pitch = math.radians(state.pitch_deg - geometry.rest_pitch_deg)
+    d_roll = math.radians(state.roll_deg - geometry.rest_roll_deg)
+    rest_pitch = math.radians(geometry.rest_pitch_deg)
+    rest_roll = math.radians(geometry.rest_roll_deg)
+    out = []
+    for i, (drawn_right, drawn_fwd) in enumerate(_DRAWN_CONTACTS):
+        phys_fwd, phys_right = geometry.contacts_m[i]
+        if state.gear_loaded[i]:
+            c = (
+                state.gear_compression_m[i]
+                - (drawn_fwd - phys_fwd) * d_pitch
+                + (drawn_right - phys_right) * d_roll
+                - drawn_fwd * rest_pitch
+                + drawn_right * rest_roll
+            )
+        else:
+            c = -STRUT_DROOP_M
+        out.append(max(-STRUT_DROOP_M, min(STRUT_STROKE_M, c)))
+    return (out[0], out[1], out[2])
 
 
 @dataclass(frozen=True)
@@ -240,18 +248,18 @@ class ProceduralGear:
             self._units.append((unit, strut_np))
         self.update(1.0)
 
-    def update(self, gear_extension: float) -> None:
-        """``gear_extension`` 1 = down, 0 = up."""
+    def update(self, gear_extension: float, compression_m: Sequence[float] = (0.0, 0.0, 0.0)) -> None:
+        """``gear_extension`` 1 = down, 0 = up; ``compression_m`` per unit (nose, left, right), + = shorter."""
         ext = max(0.0, min(1.0, float(gear_extension)))
         tuck = 1.15
-        for unit, strut in self._units:
+        for (unit, strut), comp in zip(self._units, compression_m):
             if ext <= 0.02:
                 unit.hide()
                 continue
             unit.show()
             scale_z = ext
             unit.set_scale(1.0, 1.0, scale_z)
-            unit.set_z(tuck * (1.0 - ext))
+            unit.set_z(tuck * (1.0 - ext) + comp * ext)
             strut.set_scale(1.0, 1.0, 1.0 / max(scale_z, 1e-3))
 
 

@@ -50,8 +50,22 @@ class AircraftState:
     nozzle_pitch: float = 0.0    # -1..1
     speedbrake: float = 0.0      # 0..1
     gear_pos: float = 1.0        # 0 = up, 1 = down
+    # Physics strut compression (m) of nose, left main, right main relative to the
+    # static-rest pose; positive = strut shorter. Zero when retracted or unloaded.
+    gear_compression_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    gear_loaded: tuple[bool, bool, bool] = (False, False, False)   # weight-on-wheels per unit
     sim_time_s: float = 0.0
     vs_fpm: float = 0.0          # vertical speed, ft/min (+ climb)
     crashed: bool = False
     crash_reason: str = ""
     crash_details: str = ""
+
+
+@dataclass(frozen=True)
+class GearGeometry:
+    """Static-rest reference of the physics landing gear (nose, left main, right main)."""
+
+    contacts_m: tuple[tuple[float, float], ...]   # (forward, right) of each wheel from the CG
+    rest_compression_m: tuple[float, ...]         # strut compression at static rest
+    rest_pitch_deg: float
+    rest_roll_deg: float
