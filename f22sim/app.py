@@ -171,6 +171,15 @@ class SimApp(ShowBase):
             None,
         )
 
+        fx_cfg = cfg.get("effects", {}) or {}
+        effects_cls = _optional_import("f22sim.effects", "FlightEffects", "Flight effects")
+        self.effects = _build(
+            "FlightEffects",
+            (lambda: effects_cls(self.render, self.aircraft, smoke=flag(fx_cfg, "smoke", True),
+                                 glow=flag(fx_cfg, "afterburner_glow", True))) if effects_cls else None,
+            None,
+        )
+
     def implementations(self) -> dict[str, str]:
         """Loaded subsystem classes, to tell real modules from fallbacks."""
         def name(obj: Any) -> str:
@@ -210,6 +219,8 @@ class SimApp(ShowBase):
         self._sync_input_throttle(p["on_ground"])
         if self.animator is not None:
             self.animator.reset()
+        if self.effects is not None:
+            self.effects.reset()
         camera_reset = getattr(self.camera_rig, "reset", None)
         if camera_reset is not None:
             camera_reset(self.start_view)
@@ -281,6 +292,9 @@ class SimApp(ShowBase):
         if self.animator is not None:
             self.animator.apply(self.state, 0.0 if self.paused else dt, self._drawn_strut_compression())
         self.camera_rig.update(dt, self.state)
+        if self.effects is not None:
+            self.effects.update(dt, self.state.tas_mps, controls.afterburner,
+                                self.camera.get_pos(self.render), paused=self.paused)
         self._sync_cockpit()
         self._update_contact_shadow()
         self.terrain.update(Point3(self.camera.get_pos(self.render)))
