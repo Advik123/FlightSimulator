@@ -174,3 +174,43 @@ After the stick returns to centre the airframe's own pitch rate and G are still 
 error. The loop therefore stays off for `autotrim_release_delay_s`, fades in over `autotrim_release_fade_s` (HUD
 `A/T STICK -> HOLD -> ON`, one transition each, with a stick Schmitt trigger), and sees at most +/-0.5 G of error.
 Ki was lowered 3.0 -> 1.5 and Kq raised 0.10 -> 0.30. `tests/test_pull_release.py` covers 160 kt to Mach 1.5.
+
+## Ground steering (rudder on the ground)
+
+On the ground the rudder pedals drive the nose wheel: `_apply_controls` writes the yaw command to
+`fcs/steer-cmd-norm`, and JSBSim multiplies it by the ground-speed schedule `fcs/scheduled-steer-pos-deg`
+(80 deg at 10 fps, 15 deg at 50 fps, 2 deg at 150 fps). The rudder surface has almost no aerodynamic effect
+at taxi speed, so steering is the only source of yaw there.
+
+Before this fix, full or half rudder between about 15 and 60 kt held a steered turn with more than about 0.4 to
+0.5 g of lateral acceleration (`v * yaw_rate`). The outer main gear unloaded, the jet rolled onto a wing
+(about -35 deg bank) and the nose pitched down about 15 deg. The sideslip keeps building once the wheels start to
+slide, so a limit that only reacts to measured lateral G comes too late; it has to bound the nose angle before the
+slide starts. The same schedule is shared by the bundled F-16 and F-22 models, so both were affected.
+
+`FlightModel._ground_steer_limit_deg` limits the nose angle while `on_ground` is true, and
+`FlightModel._ground_steer_command` applies it to the pilot's yaw. The air path (`yaw` with `on_ground` false) and the
+autoland path are not changed.
+
+- The bicycle bound `atan(GROUND_STEER_MAX_LAT_G * g * wheelbase / v^2)` with `GROUND_STEER_MAX_LAT_G = 0.3` limits
+  the nose angle. The wheelbase comes from the gear at rest (nose to main axle, about 3.6 m).
+- Above 60 kt that bound is tighter than the jet's real yaw response, so the angle is held at
+  `GROUND_STEER_FLOOR_DEG` (1 deg from 60 to 80 kt, 2 deg from 90 kt up). The floor keeps 90 kt and above at the
+  schedule's own 2 deg.
+- The nose angle is also capped at `GROUND_STEER_MAX_DEG = 30`. Without that cap the 80 deg nose angle at rest pins
+  the jet at standstill: full rudder with 35 to 50% throttle pivoted it in place instead of letting it move.
+
+Trade-off: at 40 to 80 kt the nose angle is now much smaller than before, so ground yaw rate is lower. Measured yaw
+rate with full rudder went from 19.4 deg/s at 40 kt to 4.0 deg/s, and from 14.4 deg/s at 60 kt to 3.5 deg/s. At
+100 and 120 kt the yaw rate is unchanged (4.3 and 3.6 deg/s).
+
+Results, from `tests/test_ground_steer.py` and sustained 20 s holds:
+
+| Case | Before | After |
+|---|---|---|
+| Half or full rudder, 15 to 60 kt on the ground, max bank | 34.6 to 35.5 deg | at most 2.5 deg |
+| Same, max nose pitch | 14.5 to 14.9 deg | at most 0.7 deg |
+| Full rudder from standstill, 35% / 50% throttle, 20 s | about 1 m, 406 / 748 deg of spin | 86 m / 247 m, 351 / 253 deg of turn |
+
+Sustained holds of 20 s at 15 to 120 kt kept bank at or below 2.5 deg and pitch at or below 0.7 deg, with half and
+full rudder. The jet stayed on the ground in every run.
