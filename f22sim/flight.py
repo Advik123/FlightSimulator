@@ -32,6 +32,7 @@ from f22sim.types import AircraftState, ControlInputs, GearGeometry
 log = logging.getLogger("f22sim.flight")
 
 FT_TO_M = 0.3048
+G_MPS2 = 9.80665
 KTS_TO_MPS = 0.514444
 FPS_TO_KTS = 1.0 / 1.68781
 FPM_PER_FPS = 60.0
@@ -55,6 +56,14 @@ F16_MAX_AILERON_RAD = 0.375
 GROUND_SETTLE_S = 3.0
 NOSE_SQUAT_FADE_START_M = 0.25   # nose strut squat where the nose brake starts to fade out
 NOSE_SQUAT_FADE_END_M = 0.40     # ... and is fully released
+# JSBSim scales the steer command by this ground-speed schedule (fcs/scheduled-steer-pos-deg,
+# identical in the bundled F-16 and F-22 models).
+NOSE_STEER_SCHEDULE_FPS = (10.0, 50.0, 150.0)
+NOSE_STEER_SCHEDULE_DEG = (80.0, 15.0, 2.0)
+GROUND_STEER_MAX_DEG = 30.0      # nose-wheel angle the pilot can command on the ground, at any speed
+GROUND_STEER_MAX_LAT_G = 0.3     # lateral G that a steered turn on the ground may hold through the CG
+GROUND_STEER_FLOOR_KTS = (0.0, 60.0, 80.0, 90.0)
+GROUND_STEER_FLOOR_DEG = (0.0, 1.0, 1.0, 2.0)   # minimum nose angle above 60 kt, where the bound is over-tight
 TRIM_ITERATIONS = 6
 TRIM_RUN_S = 3.0
 G_FPS2 = 32.174
@@ -367,6 +376,41 @@ class FlightModel:
         squat = comp[0] - geom.rest_compression_m[0]
         span = NOSE_SQUAT_FADE_END_M - NOSE_SQUAT_FADE_START_M
         return _clamp((NOSE_SQUAT_FADE_END_M - squat) / span, 0.0, 1.0)
+
+    def _nose_wheelbase_m(self) -> Optional[float]:
+        geom = self.gear_geometry
+        if geom is None:
+            return None
+        nose_fwd = geom.contacts_m[0][0]
+        main_fwd = 0.5 * (geom.contacts_m[1][0] + geom.contacts_m[2][0])
+        return nose_fwd - main_fwd
+
+    def _ground_steer_limit_deg(self) -> float:
+        """Largest nose-wheel angle the pilot may command on the ground at the current speed.
+
+        Steering is the only thing that yaws the jet at taxi speed. A steered turn that
+        holds more than a few tenths of a G laterally unloads the outer main gear and rolls
+        the jet onto a wing (see docs/FLIGHT_TUNING.md, ground steering). The bicycle
+        relation ``v^2 * tan(delta) / wheelbase`` bounds that lateral G before the sideslip
+        builds. Above 60 kt the bound is tighter than the jet's actual yaw response, so the
+        angle is held at ``GROUND_STEER_FLOOR_DEG`` there instead.
+        """
+        limit = GROUND_STEER_MAX_DEG
+        wheelbase = self._nose_wheelbase_m()
+        if wheelbase is None or wheelbase <= 0.0:
+            return limit
+        vg_fps = max(0.0, self._get("velocities/vg-fps"))
+        v_mps = max(0.5, vg_fps * FT_TO_M)
+        bound_deg = math.degrees(math.atan(GROUND_STEER_MAX_LAT_G * G_MPS2 * wheelbase / (v_mps * v_mps)))
+        floor_deg = float(np.interp(vg_fps * FPS_TO_KTS, GROUND_STEER_FLOOR_KTS, GROUND_STEER_FLOOR_DEG))
+        return min(limit, max(bound_deg, floor_deg))
+
+    def _ground_steer_command(self, yaw: float) -> float:
+        """Nose-steer command on the ground: the pilot's yaw limited to the speed-dependent angle."""
+        vg_fps = max(0.0, self._get("velocities/vg-fps"))
+        sched_deg = float(np.interp(vg_fps, NOSE_STEER_SCHEDULE_FPS, NOSE_STEER_SCHEDULE_DEG))
+        max_cmd = _clamp(self._ground_steer_limit_deg() / sched_deg, 0.0, 1.0)
+        return _clamp(yaw, -max_cmd, max_cmd)
 
     # ------------------------------------------------------------------ reset
     def reset(
@@ -877,7 +921,8 @@ class FlightModel:
         self._set("fcs/elevator-cmd-norm", -pitch_cmd)
         self._set("fcs/aileron-cmd-norm", roll_cmd)
         self._set("fcs/rudder-cmd-norm", -yaw)
-        self._set("fcs/steer-cmd-norm", yaw)
+        steer = self._ground_steer_command(yaw) if self._last_state.on_ground else yaw
+        self._set("fcs/steer-cmd-norm", steer)
         self._set_throttle(cmd)
         brake_cmd = brakes
         if self._weight_on_wheels(self._last_state.alt_agl_m):
