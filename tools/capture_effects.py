@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = Path("/opt/cursor/artifacts/effects")
 SETTLE_S = 8.0
+ROLL_SETTLE_S = 12.0  # takeoff roll from the threshold, reaching about 280 kt on the ground
 
 # kts, afterburner, camera mode, aircraft-relative pose (cam_xyz, look_xyz) or None for the rig's own pose
 SCENES: dict[str, dict] = {
@@ -34,6 +35,7 @@ SCENES: dict[str, dict] = {
     "chase_smoke_and_ab_high_450kt": dict(kts=450.0, ab=True, mode="chase", pose=None),
     "cockpit_high_450kt_ab_on": dict(kts=450.0, ab=True, mode="cockpit", pose=None),
     "orbit_high_450kt_ab_on": dict(kts=450.0, ab=True, mode="orbit", pose=None),
+    "runway_roll_280kt_ab_on": dict(kts=0.0, ab=True, mode="chase", pose=None, runway=True),
 }
 
 
@@ -50,14 +52,16 @@ def run_scene(name: str, out_dir: Path) -> int:
     from f22sim.types import ControlInputs
 
     cfg = load_config(ROOT / "config.toml")
-    cfg["start"].update(on_runway=False, speed_kts=spec["kts"], alt_msl_m=2500.0)
+    runway = spec.get("runway", False)
+    cfg["start"].update(on_runway=runway, speed_kts=spec["kts"], alt_msl_m=2500.0)
     cfg["model"]["glb_path"] = str(ROOT / cfg["model"]["glb_path"])
     cfg["graphics"].update(width=1280, height=720)
     app = SimApp(cfg, offscreen=True)
     app.camera_rig.set_mode(spec["mode"])
     ctl = ControlInputs(throttle=app.flight.trim_throttle, afterburner=spec["ab"])
     app.input.poll = lambda dt: ctl
-    for _ in range(int(SETTLE_S * 60)):
+    settle_s = ROLL_SETTLE_S if runway else SETTLE_S
+    for _ in range(int(settle_s * 60)):
         app.advance(1 / 60)
 
     pose = spec["pose"]
