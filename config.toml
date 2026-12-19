@@ -66,8 +66,8 @@ ias_authority_ref_kts = 250.0
 pitch_authority_min = 1.0
 roll_authority_min = 0.65
 high_pitch_attitude_hard_deg = 78.0
-max_commanded_g = 9.5
-g_limit_soft_g = 9.0
+max_commanded_g = 9.0
+g_limit_soft_g = 8.7
 
 [input]
 joystick = true

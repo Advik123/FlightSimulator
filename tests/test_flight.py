@@ -432,3 +432,31 @@ def test_hard_turn_near_600_kt_reaches_about_9g():
         ctl.pitch = 1.0 if s.roll_deg >= 62.0 else 0.0
         peak = max(peak, model._get("accelerations/Nz"))
     assert 8.5 <= peak <= 9.8, peak
+
+
+def _pull_at_speed(cfg, kts=650.0, secs=10.0):
+    model = _make(terrain=lambda x, y: 0.0, cfg=cfg)
+    model.reset(*ORIGIN, 1500.0, 90.0, kts, False)
+    ctl = ControlInputs(throttle=1.0, afterburner=True, gear_down=False, pitch=1.0)
+    peak = 0.0
+    s = None
+    for _ in range(int(secs * 60)):
+        s = model.step(1 / 60, ctl)
+        peak = max(peak, s.g_load)
+        if s.crashed:
+            break
+    return model, s, peak
+
+
+def test_g_limiter_holds_full_stick_pull_near_9g_without_crash():
+    model, s, peak = _pull_at_speed({"flight": {"rate_hz": 120}})
+    assert not s.crashed
+    assert peak < 9.5, peak
+
+
+def test_sustained_over_9_5_g_crashes_as_over_g():
+    cfg = {"flight": {"rate_hz": 120, "g_limit_soft_g": 40.0, "max_commanded_g": 45.0,
+                      "high_speed_pitch_ref_kts": 5000.0}}
+    model, s, peak = _pull_at_speed(cfg, 700.0)
+    assert peak > 9.5
+    assert s.crashed and model.crash_reason == "over_g"

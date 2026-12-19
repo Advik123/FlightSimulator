@@ -67,6 +67,9 @@ GROUND_STEER_FLOOR_DEG = (0.0, 1.0, 1.0, 2.0)   # minimum nose angle above 60 kt
 TRIM_ITERATIONS = 6
 TRIM_RUN_S = 3.0
 G_FPS2 = 32.174
+OVER_G_LIMIT = 9.5            # G above this accumulates "over-G" time
+OVER_G_CRASH_S = 1.5          # sustained over-G time that breaks the airframe
+OVER_G_RECOVER_RATE = 0.5     # accumulated time drains at this fraction of real time below the limit
 BELOW_GROUND_MARGIN_M = -0.1   # CG this far below the surface is always a collision
 ROLL_RATE_NORM_PER_RAD_S = 0.31821   # JSBSim F-16 fcs/roll-rate-norm gain
 N_BIAS_TAU_S = 4.0
@@ -139,8 +142,9 @@ FLIGHT_TUNING_DEFAULTS: dict[str, float] = {
     "slow_ias_boost_kts": 120.0,
     "slow_ias_boost_factor": 1.12,
     "pitch_trim_gain": 0.55,
-    "max_commanded_g": 9.5,
-    "g_limit_soft_g": 9.0,
+    "max_commanded_g": 9.0,
+    "high_speed_pitch_ref_kts": 640.0,
+    "g_limit_soft_g": 8.7,
     "max_pitch_up_aoa_deg": 22.0,
     "aoa_limit_soft_deg": 16.0,
     "high_pitch_attitude_soft_deg": 55.0,
@@ -190,6 +194,7 @@ class FlightModel:
         self._missing: set[str] = set()
         self._last_terrain_m = 0.0
         self._clamped = False
+        self._over_g_s = 0.0
         self._ground_offset_m = 0.0
         self._last_state = AircraftState()
         self._last_reset: Optional[tuple] = None
@@ -436,6 +441,7 @@ class FlightModel:
         self._crash_reason = ""
         self._crash_details = ""
         self._clamped = False
+        self._over_g_s = 0.0
         self._was_airborne = not on_ground
         self._last_reset = (lat, lon, alt_msl_m, heading_deg, speed_kts, on_ground)
         x, y = self._frame.to_local(lat, lon)
@@ -732,6 +738,13 @@ class FlightModel:
             self._sim_time += step_s
             steps += 1
         self._accumulator = min(self._accumulator, step_s)
+        nz = _finite(self._get("accelerations/Nz", 1.0), 1.0)
+        if abs(nz) > OVER_G_LIMIT:
+            self._over_g_s += dt
+            if self._over_g_s >= OVER_G_CRASH_S:
+                self._trigger_crash("over_g", "structural_overload")
+        else:
+            self._over_g_s = max(0.0, self._over_g_s - dt * OVER_G_RECOVER_RATE)
         return self._finish_step()
 
     def _finish_step(self) -> AircraftState:
@@ -765,7 +778,10 @@ class FlightModel:
     def _shape_pitch_command(self, pitch: float, ias_kts: float) -> float:
         """Limit nose-up authority with speed, G, AoA, and extreme pitch attitude."""
         p = _clamp(pitch, -1.0, 1.0)
+        t_hs = self._tune
         scale = self._ias_authority_scale(ias_kts, "pitch")
+        if ias_kts > t_hs["high_speed_pitch_ref_kts"]:
+            scale *= (t_hs["high_speed_pitch_ref_kts"] / ias_kts) ** 3
         p *= scale
         if p <= 0.0:
             return p
