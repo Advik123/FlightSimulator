@@ -43,6 +43,7 @@ All keys are optional; missing ones use defaults.
 | `[start]` | `lat`, `lon` (default: origin), `alt_msl_m`, `heading_deg`, `speed_kts`, `on_runway` |
 | `[terrain]` | `flat_elevation_m` (default `702.0`, Edwards runway 04R) |
 | `[graphics]` | `width`, `height`, `fullscreen` (plus the optional visual keys below) |
+| `[effects]` | `smoke`, `afterburner_glow` (visual only; see `f22sim/effects.py`) |
 | `[flight]` | `jsbsim_model` (`"f16"` default, or `"f22"` legacy), `rate_hz` |
 | `[input]` | `joystick`, `mouse_flight` |
 | `[model]` | `glb_path` |

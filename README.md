@@ -108,6 +108,7 @@ All keys are optional; missing keys use defaults. See [`docs/DETAILS.md`](docs/D
 | `[start]` | `lat`, `lon` (default: origin), `alt_msl_m`, `heading_deg`, `speed_kts`, `on_runway` |
 | `[terrain]` | `flat_elevation_m` (default `702.0`, Edwards runway 04R) |
 | `[graphics]` | `width` (default 1600), `height` (default 900), `fullscreen`, plus optional visual keys: `contact_shadow`, `aircraft_exposure`, `sun_heading_deg`, `sun_pitch_deg`, `sun_color`, `ambient_color`, `fill_color`, `fog_color`, `fog_start_ratio`, `fog_end_ratio`, `horizon_color`, `zenith_color` |
+| `[effects]` | `smoke` (speed-dependent trailing smoke), `afterburner_glow` (nozzle glow). Both are visual only and do not change the flight model |
 | `[flight]` | `jsbsim_model` (`"f16"` default, or `"f22"` for the legacy bundled model), `rate_hz`, `autotrim`, `roll_hold`, and stick-authority / limiter / autotrim / roll-hold tuning keys |
 | `[input]` | `joystick`, `mouse_flight`, keyboard ramp/expo settings, `trim_rate`, joystick `deadzone` and `expo`, `mouse_sensitivity` |
 | `[model]` | `glb_path` (`config.toml` sets `"F-22 Model/F22Raptor_game.glb"`; the code default is `"F-22 Model/F22_Raptor_v3.glb"`), `procedural_gear` (default `true`: draws the built-in struts and wheels at fixed v3 positions; `config.toml` sets `false` so the model's own gear is used, and each glTF gear unit is seated on the ground from its measured wheel contact) |
