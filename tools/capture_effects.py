@@ -27,6 +27,7 @@ SCENES: dict[str, dict] = {
     "chase_smoke_high_450kt": dict(kts=450.0, ab=False, mode="chase", pose=None),
     "chase_smoke_high_612kt": dict(kts=612.0, ab=False, mode="chase", pose=None),
     "chase_banked_612kt": dict(kts=612.0, ab=False, mode="chase", pose=None, roll=0.2),
+    "chase_high_690kt_ab_on": dict(kts=690.0, ab=True, mode="chase", pose=None),
     "rear_ab_on_769kt": dict(kts=769.0, ab=True, mode="chase", pose=None),
     "rear_ab_off": dict(kts=300.0, ab=False, mode="chase",
                         pose=((0.0, -26.0, 2.5), (0.0, -9.0, 2.0))),
