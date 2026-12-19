@@ -62,20 +62,23 @@ rate_hz = 120
 roll_hold = true              # bank-attitude hold with the roll stick centred (toggle in flight with Y)
 autotrim = true               # F-22 style 1-G pitch autotrim (toggle in flight with T); see docs/FLIGHT_TUNING.md
 # Stick authority and limiter tuning (see docs/FLIGHT_TUNING.md)
-ias_authority_ref_kts = 160.0
-pitch_authority_min = 0.38
+ias_authority_ref_kts = 250.0
+pitch_authority_min = 1.0
+roll_authority_min = 0.65
 high_pitch_attitude_hard_deg = 78.0
-max_commanded_g = 9.0
+max_commanded_g = 9.5
+g_limit_soft_g = 9.0
 
 [input]
 joystick = true
 mouse_flight = false
 # Keyboard feel (attack/return rates are per second)
-pitch_attack_rate = 1.35
+pitch_attack_rate = 2.5
+roll_attack_rate = 3.0
 pitch_return_rate = 2.0
-keyboard_max_deflection = 0.6
-keyboard_full_deflection_hold_s = 2.5
-keyboard_expo = 0.45
+keyboard_max_deflection = 0.9
+keyboard_full_deflection_hold_s = 1.0
+keyboard_expo = 0.25
 trim_rate = 0.35                    # [ ] / Home End pitch trim slew
 
 [model]

@@ -9,12 +9,13 @@ from tests.test_autotrim_flight import _cas_kts
 from tests.test_flight import _make
 
 PULL_S = 2.0
+# Stick values give ~1.3-3 G pulls with the quick pitch authority (speed-independent, see FLIGHT_TUNING.md).
 CASES = [
-    ("160 kt @ 2k ft", 160.0, 2_000.0, 0.4),
-    ("250 kt @ 3k ft", 250.0, 3_000.0, 0.5),
-    ("400 kt @ 10k ft", 400.0, 10_000.0, 0.4),
-    ("Mach 0.9 @ 30k ft", _cas_kts(0.9, 30_000.0), 30_000.0, 0.55),
-    ("Mach 1.5 @ 45k ft", _cas_kts(1.5, 45_000.0), 45_000.0, 0.8),
+    ("160 kt @ 2k ft", 160.0, 2_000.0, 0.3),
+    ("250 kt @ 3k ft", 250.0, 3_000.0, 0.3),
+    ("400 kt @ 10k ft", 400.0, 10_000.0, 0.2),
+    ("Mach 0.9 @ 30k ft", _cas_kts(0.9, 30_000.0), 30_000.0, 0.28),
+    ("Mach 1.5 @ 45k ft", _cas_kts(1.5, 45_000.0), 45_000.0, 0.4),
 ]
 
 

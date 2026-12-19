@@ -64,9 +64,9 @@ def test_non_finite_terrain_keeps_last_good_height():
 
 
 def test_inverted_dive_crashes():
-    model = _airborne(cfg={"flight": {"rate_hz": 120, "roll_hold": False}})
+    model = _airborne(agl_m=1200.0, cfg={"flight": {"rate_hz": 120, "roll_hold": False}})
     ctl = lambda t: ControlInputs(throttle=1.0, afterburner=True, gear_down=False,
-                                  roll=1.0 if t < 3 else 0.0, pitch=0.0 if t < 3 else 0.5)
+                                  roll=1.0 if t < 1.5 else 0.0, pitch=0.0 if t < 1.5 else 0.5)
     s = None
     for i in range(60 * 60):
         s = model.step(1 / 60, ctl(i / 60))

@@ -34,9 +34,9 @@ from .types import ControlInputs
 log = logging.getLogger(__name__)
 
 DEFAULTS: dict[str, float] = {
-    "pitch_attack_rate": 1.35,
+    "pitch_attack_rate": 2.5,
     "pitch_return_rate": 2.0,
-    "roll_attack_rate": 1.6,
+    "roll_attack_rate": 3.0,
     "roll_return_rate": 2.2,
     "yaw_attack_rate": 1.8,
     "yaw_return_rate": 2.4,
@@ -45,9 +45,9 @@ DEFAULTS: dict[str, float] = {
     "speedbrake_rate": 2.0,
     "deadzone": 0.08,
     "expo": 0.35,
-    "keyboard_expo": 0.45,
-    "keyboard_max_deflection": 0.6,
-    "keyboard_full_deflection_hold_s": 2.5,
+    "keyboard_expo": 0.25,
+    "keyboard_max_deflection": 0.9,
+    "keyboard_full_deflection_hold_s": 1.0,
     "trim_rate": 0.35,
     "mouse_sensitivity": 1.0,
     # Legacy aliases (config may still use these names)

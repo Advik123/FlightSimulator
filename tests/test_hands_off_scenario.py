@@ -21,7 +21,7 @@ def _takeoff_and_release(cfg=None):
     model.reset(34.9, -117.9, FIELD_M, 58.0, 0.0, True)
     s = None
     for _ in range(60 * 60):
-        pitch = 0.3 if (s is not None and s.ias_kts > 150.0 and s.alt_agl_m < 300.0) else 0.0
+        pitch = 0.15 if (s is not None and s.ias_kts > 150.0 and s.alt_agl_m < 300.0) else 0.0
         gear = not (s is not None and not s.on_ground and s.alt_agl_m > 30.0)
         s = model.step(1 / 60, ControlInputs(throttle=1.0, afterburner=True, gear_down=gear, pitch=pitch))
         assert not s.crashed

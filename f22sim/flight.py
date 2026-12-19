@@ -129,18 +129,18 @@ _MODEL_PROFILES: dict[str, _ModelProfile] = {
 }
 
 FLIGHT_TUNING_DEFAULTS: dict[str, float] = {
-    "ias_authority_ref_kts": 160.0,
+    "ias_authority_ref_kts": 250.0,
     "ias_authority_floor_kts": 60.0,
     "ias_authority_exponent": 0.65,
-    "pitch_authority_min": 0.38,
+    "pitch_authority_min": 1.0,
     "pitch_authority_max": 1.35,
-    "roll_authority_min": 0.45,
+    "roll_authority_min": 0.65,
     "roll_authority_max": 1.15,
     "slow_ias_boost_kts": 120.0,
     "slow_ias_boost_factor": 1.12,
     "pitch_trim_gain": 0.55,
-    "max_commanded_g": 9.0,
-    "g_limit_soft_g": 6.5,
+    "max_commanded_g": 9.5,
+    "g_limit_soft_g": 9.0,
     "max_pitch_up_aoa_deg": 22.0,
     "aoa_limit_soft_deg": 16.0,
     "high_pitch_attitude_soft_deg": 55.0,

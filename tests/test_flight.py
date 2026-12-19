@@ -417,3 +417,18 @@ def test_airborne_over_flat_ground_never_crashes():
     assert not model.crashed
     assert s.alt_agl_m > 500.0
     assert abs(s.alt_msl_m - 1500.0) < 300.0
+
+
+def test_hard_turn_near_600_kt_reaches_about_9g():
+    """f16 JSBSim model, F-22 sim tuning: full stick back in a banked turn at ~600 kt IAS."""
+    model = _make(terrain=lambda x, y: 0.0)
+    model.reset(*ORIGIN, 3000.0, 90.0, 600.0, False)
+    ctl = ControlInputs(throttle=1.0, afterburner=True, gear_down=False)
+    _run(model, 3.0, ctl)
+    peak = 0.0
+    for i in range(60 * 8):
+        s = model.step(1 / 60, ctl)
+        ctl.roll = 1.0 if s.roll_deg < 62.0 else max(-1.0, min(1.0, (70.0 - s.roll_deg) * 0.05))
+        ctl.pitch = 1.0 if s.roll_deg >= 62.0 else 0.0
+        peak = max(peak, model._get("accelerations/Nz"))
+    assert 8.5 <= peak <= 9.8, peak

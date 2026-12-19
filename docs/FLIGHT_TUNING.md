@@ -34,15 +34,15 @@ Joystick/gamepad: unchanged — linear axis with deadzone + `expo` (not `keyboar
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `pitch_attack_rate` | 1.35 | Keyboard pitch ramp toward held deflection (units/s) |
+| `pitch_attack_rate` | 2.5 | Keyboard pitch ramp toward held deflection (units/s) |
 | `pitch_return_rate` | 2.0 | Pitch return to centre when keys released |
-| `roll_attack_rate` | 1.6 | Roll attack rate |
+| `roll_attack_rate` | 3.0 | Roll attack rate |
 | `roll_return_rate` | 2.2 | Roll return rate |
 | `yaw_attack_rate` | 1.8 | Yaw attack rate |
 | `yaw_return_rate` | 2.4 | Yaw return rate |
-| `keyboard_expo` | 0.45 | Expo on keyboard axis output |
-| `keyboard_max_deflection` | 0.6 | Initial cap on keyboard axis magnitude |
-| `keyboard_full_deflection_hold_s` | 2.5 | Hold time to reach full ±1 cap |
+| `keyboard_expo` | 0.25 | Expo on keyboard axis output |
+| `keyboard_max_deflection` | 0.9 | Initial cap on keyboard axis magnitude |
+| `keyboard_full_deflection_hold_s` | 1.0 | Hold time to reach full ±1 cap |
 | `trim_rate` | 0.35 | Trim axis slew rate |
 | `deadzone` | 0.08 | Joystick deadzone |
 | `expo` | 0.35 | Joystick expo |
@@ -54,17 +54,17 @@ Speed-dependent scaling runs in `FlightModel._apply_controls` before elevator/ai
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `ias_authority_ref_kts` | 160 | Reference IAS for unity authority |
+| `ias_authority_ref_kts` | 250 | Reference IAS for unity authority |
 | `ias_authority_floor_kts` | 60 | Minimum IAS used in scaling |
 | `ias_authority_exponent` | 0.65 | `(ref/ias)^exponent` curve |
-| `pitch_authority_min` | 0.38 | Minimum pitch command scale at high IAS |
+| `pitch_authority_min` | 1.0 | Minimum pitch command scale at high IAS |
 | `pitch_authority_max` | 1.35 | Maximum pitch scale (slow flight) |
-| `roll_authority_min` | 0.45 | Minimum roll scale at high IAS |
+| `roll_authority_min` | 0.65 | Minimum roll scale at high IAS |
 | `roll_authority_max` | 1.15 | Maximum roll scale |
 | `slow_ias_boost_kts` | 120 | Below this IAS, apply boost factor |
 | `slow_ias_boost_factor` | 1.12 | Extra authority for takeoff / slow flight |
-| `max_commanded_g` | 9.0 | Hard G reference for pitch-up limiting |
-| `g_limit_soft_g` | 6.5 | Start reducing nose-up command above this G |
+| `max_commanded_g` | 9.5 | Hard G reference for pitch-up limiting |
+| `g_limit_soft_g` | 9.0 | Start reducing nose-up command above this G |
 | `max_pitch_up_aoa_deg` | 22 | AoA where nose-up command fades to zero |
 | `aoa_limit_soft_deg` | 16 | Start AoA limiting |
 | `high_pitch_attitude_soft_deg` | 55 | Start pitch-attitude limiting |
@@ -214,3 +214,7 @@ Results, from `tests/test_ground_steer.py` and sustained 20 s holds:
 
 Sustained holds of 20 s at 15 to 120 kt kept bank at or below 2.5 deg and pitch at or below 0.7 deg, with half and
 full rudder. The jet stayed on the ground in every run.
+
+## Quick-response tuning (JSBSim `f16` model)
+
+Pitch authority no longer falls with speed (`pitch_authority_min = 1.0`), the G limiter starts at 9 G (`g_limit_soft_g`) and fades out by 9.5 G, and keyboard ramps/expo/caps were loosened. A full-stick banked turn near 600 kt IAS peaks at about 9 G; lower speeds are limited by lift (about 8 G at 450 kt, about 5 G at 300 kt). `tools/handling_bench.py` measures roll/pitch response and turn G headlessly (`--cfg flight.key=val` / `--cfg input.key=val` override defaults).
