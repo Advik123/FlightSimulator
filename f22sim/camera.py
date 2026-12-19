@@ -14,8 +14,8 @@ from f22sim.attitude import angle_delta_deg, lerp_angle_deg
 
 MODES = ("chase", "cockpit", "orbit")
 
-CHASE_DISTANCE_M = 50.0
-CHASE_HEIGHT_M = 8.0
+CHASE_DISTANCE_M = 43.0
+CHASE_HEIGHT_M = 10.0
 CHASE_LOOK_AHEAD_M = 15.0
 CHASE_TAU_S = 0.18
 ATTITUDE_TAU_S = 0.12

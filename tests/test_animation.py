@@ -184,3 +184,26 @@ def test_wrapper_transform_irrelevant(rig):
     wrapper.setHpr(0, 0, 0)
     wrapper.setScale(2.0)
     assert local_rotation(anim.parts["Aileron_L"])[0] == pytest.approx(a1)
+
+
+GAME_GLB = ROOT / "F-22 Model" / "F22Raptor_game.glb"
+# The game model has no separate GearDoor_Nose_L/R geometry, so those two parts are not registered.
+GAME_PARTS = sorted(set(ALL) - {"GearDoor_Nose_L", "GearDoor_Nose_R"})
+
+
+def test_game_model_registers_16_parts_and_gear_cycles(base):
+    from panda3d.core import NodePath
+
+    wrapper = NodePath("correction_game")
+    model = base.loader.loadModel(Filename.fromOsSpecific(str(GAME_GLB)))
+    model.reparentTo(wrapper)
+    anim = SurfaceAnimator(wrapper, str(GAME_GLB), procedural_gear=False)
+    assert anim.missing == []
+    assert sorted(anim.parts) == GAME_PARTS
+    assert anim._proc_gear is None
+    run(anim, AircraftState(gear_pos=0.0), 8.0)
+    run(anim, AircraftState(gear_pos=1.0), 8.0)
+    for n in GAME_PARTS:
+        if "Gear" in n:
+            assert local_rotation(anim.parts[n])[0] == pytest.approx(0.0, abs=0.1), n
+    wrapper.removeNode()

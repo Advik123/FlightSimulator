@@ -22,6 +22,7 @@ TARGET_KTS = {target}
 cfg = load_config('config.toml')
 cfg['start']['on_runway'] = True
 cfg['model']['glb_path'] = os.path.abspath('F-22 Model/F22_Raptor_v3.glb')
+cfg['model']['procedural_gear'] = True   # the drawn-gear overlay is tuned to v3
 ground = cfg['terrain']['flat_elevation_m']
 app = SimApp(cfg, offscreen=True)
 live = {{'c': ControlInputs()}}

@@ -203,3 +203,26 @@ def test_app_smoke_offscreen(on_runway):
         cwd=ROOT, capture_output=True, text=True, timeout=180,
     )
     assert "SMOKE_OK" in out.stdout, out.stdout[-800:] + out.stderr[-1500:]
+
+
+def test_game_model_textured_materials_keep_albedo(panda_base):
+    """Textured glTF materials must light as albedo, not as black-diffuse metal (white wash-out)."""
+    from panda3d.core import MaterialAttrib, TextureAttrib
+
+    game = model_mod.load_aircraft(panda_base, ROOT / "F-22 Model" / "F22Raptor_game.glb")
+    try:
+        textured = 0
+        for gn in game.find_all_matches("**/+GeomNode"):
+            node = gn.node()
+            for i in range(node.get_num_geoms()):
+                state = node.get_geom_state(i)
+                tex = state.get_attrib(TextureAttrib)
+                if not tex or tex.get_num_on_stages() == 0:
+                    continue
+                textured += 1
+                mat = state.get_attrib(MaterialAttrib).get_material()
+                assert tuple(mat.get_diffuse()) == (1.0, 1.0, 1.0, 1.0), gn.get_name()
+                assert tuple(mat.get_specular())[:3] == (0.0, 0.0, 0.0), gn.get_name()
+        assert textured == 22
+    finally:
+        game.remove_node()

@@ -16,7 +16,21 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 import numpy as np
-from panda3d.core import Filename, Geom, GeomNode, GeomTriangles, GeomVertexData, GeomVertexFormat, GeomVertexWriter, LMatrix4f, NodePath, Vec3
+from panda3d.core import (
+    Filename,
+    Geom,
+    GeomNode,
+    GeomTriangles,
+    GeomVertexData,
+    GeomVertexFormat,
+    GeomVertexWriter,
+    LMatrix4f,
+    Material,
+    MaterialAttrib,
+    NodePath,
+    TextureAttrib,
+    Vec3,
+)
 
 from f22sim.types import AircraftState, GearGeometry
 
@@ -269,6 +283,36 @@ def attach_procedural_gear(aircraft_root: NodePath) -> ProceduralGear:
     return ProceduralGear(aircraft_root)
 
 
+def neutralise_textured_materials(model: NodePath) -> int:
+    """Make textured glTF materials show their texture under the sim's fixed-function lights.
+
+    Panda3D's glTF loader gives PBR materials black diffuse, white ambient and white
+    specular (metallic = 1). The fixed-function pipeline then lights the texture with
+    ambient + specular only, so every texel saturates to white. Setting diffuse and
+    ambient to white and dropping specular and emission lets the albedo texture show.
+    Only geometry with a bound texture is changed; flat-colour models are untouched.
+
+    Returns the number of geom states changed.
+    """
+    changed = 0
+    for gn in model.find_all_matches("**/+GeomNode"):
+        node = gn.node()
+        for i in range(node.get_num_geoms()):
+            state = node.get_geom_state(i)
+            tex = state.get_attrib(TextureAttrib)
+            mat_attr = state.get_attrib(MaterialAttrib)
+            if not tex or tex.get_num_on_stages() == 0 or not mat_attr or not mat_attr.get_material():
+                continue
+            mat = Material(mat_attr.get_material())
+            mat.set_diffuse((1.0, 1.0, 1.0, 1.0))
+            mat.set_ambient((1.0, 1.0, 1.0, 1.0))
+            mat.set_specular((0.0, 0.0, 0.0, 1.0))
+            mat.set_emission((0.0, 0.0, 0.0, 1.0))
+            node.set_geom_state(i, state.set_attrib(MaterialAttrib.make(mat)))
+            changed += 1
+    return changed
+
+
 def load_aircraft(base, glb_path: str | Path | None = None) -> NodePath:
     """Load the aircraft glTF and return its root NodePath (under ``base.render``).
 
@@ -282,6 +326,7 @@ def load_aircraft(base, glb_path: str | Path | None = None) -> NodePath:
     root = NodePath(ROOT_NAME)
     correction = root.attach_new_node(CORRECTION_NAME)
     model.reparent_to(correction)
+    neutralise_textured_materials(model)
 
     c, nose_before = compute_correction(model)
     rotated = not np.allclose(c, np.eye(3), atol=1e-6)

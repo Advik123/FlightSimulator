@@ -36,7 +36,7 @@ The flying location is **Edwards AFB, CA** (runway 04R/22L). The ground is curre
 - **Three camera views**: smoothed chase camera, first-person cockpit, and mouse-controlled orbit. Cycle with `C`, or start in a chosen view with `--view`.
 - **First-person cockpit overlay** drawn in 2D screen space: canopy frame, tinted HUD combiner glass, glareshield, Up-Front Controller (UFC), caution/advisory annunciator strips, an AoA indexer, and three live MFDs (PFD, tactical/radar, status/stores).
 - **Green HUD** with pitch ladder, flight path marker, heading tape, airspeed, altitude, vertical speed, Mach, G, AoA, throttle/afterburner, trim, autotrim and roll-hold status, and gear/brake/speedbrake/crash/pause indicators.
-- **Animated F-22 model** (`F-22 Model/F22_Raptor_v3.glb`): stabilators, ailerons, flaperons, rudders, leading-edge flaps, pitch nozzles, landing gear, and gear doors move with the flight state using hinge data stored in the model.
+- **Animated F-22 model** (`F-22 Model/F22Raptor_game.glb`, the default; the older `F22_Raptor_v3.glb` remains available): stabilators, ailerons, flaperons, rudders, leading-edge flaps, pitch nozzles, landing gear, and gear doors move with the flight state using hinge data stored in the model. The game model is derived from bohmerang's Sketchfab F-22 (CC BY-NC-SA); see [Licenses & Third-Party Attributions](#licenses--third-party-attributions).
 - **Start on the ground or in the air**: wheels-down at the 04R threshold position, or airborne over the base. `R` resets to the configured start and restores all controls, visuals, and the camera.
 - **Flat placeholder terrain** at 702 m MSL (Edwards runway 04R elevation) with a flush procedurally textured runway strip, desert ground, gradient sky, sun, and distance haze.
 - **Input devices**: keyboard, joystick/gamepad (detected automatically), and optional mouse flight.
@@ -110,7 +110,7 @@ All keys are optional; missing keys use defaults. See [`docs/DETAILS.md`](docs/D
 | `[graphics]` | `width` (default 1600), `height` (default 900), `fullscreen`, plus optional visual keys: `contact_shadow`, `aircraft_exposure`, `sun_heading_deg`, `sun_pitch_deg`, `sun_color`, `ambient_color`, `fill_color`, `fog_color`, `fog_start_ratio`, `fog_end_ratio`, `horizon_color`, `zenith_color` |
 | `[flight]` | `jsbsim_model` (`"f16"` default, or `"f22"` for the legacy bundled model), `rate_hz`, `autotrim`, `roll_hold`, and stick-authority / limiter / autotrim / roll-hold tuning keys |
 | `[input]` | `joystick`, `mouse_flight`, keyboard ramp/expo settings, `trim_rate`, joystick `deadzone` and `expo`, `mouse_sensitivity` |
-| `[model]` | `glb_path` (default `"F-22 Model/F22_Raptor_v3.glb"`) |
+| `[model]` | `glb_path` (`config.toml` sets `"F-22 Model/F22Raptor_game.glb"`; the code default is `"F-22 Model/F22_Raptor_v3.glb"`), `procedural_gear` (default `true`: draws the built-in struts and wheels; `config.toml` sets `false` for the game model, whose own gear is in a different position) |
 
 **Flight model:** keep `jsbsim_model = "f16"` to use JSBSim's built-in F-16A dynamics. Set `jsbsim_model = "f22"` to load the legacy bundled community F-22 model from `f22sim/jsbsim_data/`.
 
@@ -209,8 +209,9 @@ FlightSimulator/
 ├── requirements.txt            Python dependencies
 ├── README.md
 ├── F-22 Model/
-│   ├── F22_Raptor_v3.glb       Animated F-22 model used by the sim
-│   └── F22_Raptor_v3.blend     Blender source of the F-22 model
+│   ├── F22Raptor_game.glb      Animated F-22 model used by the sim (default)
+│   ├── F22_Raptor_v3.glb       Earlier animated F-22 model (fallback)
+│   └── F22_Raptor_v3.blend     Blender source of the v3 F-22 model
 ├── data/
 │   ├── README.md
 │   └── nellis_dem.tif          DEM kept for the future terrain rework (not read currently)
@@ -287,7 +288,12 @@ These items are **not implemented on `main`** yet (the cockpit view, 1-G autotri
 
 ### This Repository
 
-- The original code and custom assets in this repository—including the F-22 3D model (`F-22 Model/F22_Raptor_v3.glb` and `F22_Raptor_v3.blend`)—are created by **Advik Saxena** and licensed under the **MIT License** (see [`LICENSE`](LICENSE)).
+- The original code and custom assets in this repository—including the v3 F-22 3D model (`F-22 Model/F22_Raptor_v3.glb` and `F22_Raptor_v3.blend`)—are created by **Advik Saxena** and licensed under the **MIT License** (see [`LICENSE`](LICENSE)).
+
+### Third-Party 3D Model: F-22 Game Model
+
+- **`F-22 Model/F22Raptor_game.glb`** (the default aircraft model) is a modified version of the **F-22 Raptor** 3D model by **bohmerang** on Sketchfab, licensed under **[Creative Commons Attribution-NonCommercial-ShareAlike 4.0 (CC BY-NC-SA 4.0)](https://creativecommons.org/licenses/by-nc-sa/4.0/)**. The modifications include rescaling to 18.92 m, re-orienting and re-pivoting the model for the animated surfaces, splitting the control surfaces into separate meshes, and embedding the textures.
+- This model is **not** covered by the MIT license above. Use is limited to **non-commercial** purposes, attribution to bohmerang is required, and derivatives must be shared under CC BY-NC-SA.
 
 ### JSBSim
 
@@ -306,7 +312,7 @@ The F-16 and F-22 JSBSim model headers state that the models were created from p
 
 - **Terrain data** (`data/nellis_dem.tif`): kept for the future terrain rework and not currently read by the sim.
 - **Ground texture, sky, and cockpit graphics**: generated procedurally in code.
-- No third-party fonts, audio, or image textures are bundled.
+- No third-party fonts or audio are bundled. The game model embeds its textures (see [Third-Party 3D Model](#third-party-3d-model-f-22-game-model)).
 
 ### Python Libraries
 

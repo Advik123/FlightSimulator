@@ -27,6 +27,12 @@ htmlcov/
 screenshots_integration_*.png
 .crash_frames/
 
+# Local verification captures in the repo root (keep out of commits)
+/screenshots_*.png
+
+# Blender automatic backups
+*.blend1
+
 # OS & editors
 .DS_Store
 Thumbs.db

@@ -41,7 +41,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "flight": {"jsbsim_model": "f16", "rate_hz": 120, "autotrim": True, "roll_hold": True},
     "input": {"joystick": True, "mouse_flight": False},
-    "model": {"glb_path": "F-22 Model/F22_Raptor_v3.glb"},
+    "model": {"glb_path": "F-22 Model/F22_Raptor_v3.glb", "procedural_gear": True},
 }
 
 

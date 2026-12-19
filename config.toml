@@ -37,7 +37,7 @@ width = 1600
 height = 900
 fullscreen = false
 contact_shadow = true               # soft oval under the jet on the ground
-aircraft_exposure = 2.6             # brightens dark F-22 albedo under fixed-function lights
+aircraft_exposure = 1.0             # textured game model; flat v3 colours need ~2.6 to read under fixed-function lights
 # Scene sun / fill (degrees: heading 0 = north, pitch negative = down)
 sun_heading_deg = 40.0
 sun_pitch_deg = -32.0
@@ -74,4 +74,7 @@ keyboard_expo = 0.45
 trim_rate = 0.35                    # [ ] / Home End pitch trim slew
 
 [model]
-glb_path = "F-22 Model/F22_Raptor_v3.glb"
+glb_path = "F-22 Model/F22Raptor_game.glb"
+# Built-in struts/wheels overlay is tuned to v3 gear positions; off for the game model,
+# which has its own gear. Set true (and glb_path back to v3) to restore the v3 overlay.
+procedural_gear = false

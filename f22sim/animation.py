@@ -170,9 +170,11 @@ class SurfaceAnimator:
     Args:
         aircraft_root: Panda3D node containing the loaded glTF model.
         glb_path: path of the same .glb, used to read node extras.
+        procedural_gear: draw the built-in struts/wheels overlay (tuned to the v3 gear
+            positions). Set False for a model whose own gear is not at those positions.
     """
 
-    def __init__(self, aircraft_root: NodePath, glb_path: str) -> None:
+    def __init__(self, aircraft_root: NodePath, glb_path: str, procedural_gear: bool = True) -> None:
         self.root = aircraft_root
         self.nodes = parse_glb_nodes(glb_path)
         self.parts: Dict[str, _Part] = {}
@@ -180,7 +182,7 @@ class SurfaceAnimator:
         self._gear_extension = 1.0  # 1 = down & locked, 0 = up & doors closed
         self._strut_comp = [0.0, 0.0, 0.0]   # drawn strut compression (m), rate limited
         self._gear_initialised = False
-        self._proc_gear: ProceduralGear = attach_procedural_gear(aircraft_root)
+        self._proc_gear = attach_procedural_gear(aircraft_root) if procedural_gear else None
         for gn in self.nodes:
             if gn.name in _KINDS:
                 self._register(gn)
@@ -326,7 +328,8 @@ class SurfaceAnimator:
         fade = _clamp((self._gear_extension - STRUT_FULL_EXT) / (1.0 - STRUT_FULL_EXT), 0.0, 1.0)
         comp = [c * fade for c in self._strut_comp]
         self._slide_gear_units(comp)
-        self._proc_gear.update(self._gear_extension, comp)
+        if self._proc_gear is not None:
+            self._proc_gear.update(self._gear_extension, comp)
 
     def _slide_gear_units(self, comp: Sequence[float]) -> None:
         """Translate each glTF gear unit along the aircraft's up axis by its strut compression."""

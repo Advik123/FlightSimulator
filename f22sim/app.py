@@ -162,8 +162,11 @@ class SimApp(ShowBase):
 
         anim_cls = _optional_import("f22sim.animation", "SurfaceAnimator", "Surface animation")
         glb = self.aircraft.get_python_tag("report").glb_path
+        proc_gear = bool(cfg["model"].get("procedural_gear", True))
         self.animator = _build(
-            "SurfaceAnimator", (lambda: anim_cls(self.aircraft, glb)) if anim_cls else None, None
+            "SurfaceAnimator",
+            (lambda: anim_cls(self.aircraft, glb, procedural_gear=proc_gear)) if anim_cls else None,
+            None,
         )
 
     def implementations(self) -> dict[str, str]:
