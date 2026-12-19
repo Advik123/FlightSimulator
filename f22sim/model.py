@@ -23,6 +23,7 @@ from panda3d.core import (
     GeomTriangles,
     GeomVertexData,
     GeomVertexFormat,
+    GeomVertexReader,
     GeomVertexWriter,
     LMatrix4f,
     Material,
@@ -52,16 +53,22 @@ STRUT_LENGTH_M = 1.18
 
 STRUT_STROKE_M = 1.0    # compression travel from the static-rest pose (gear top stays inside the hull)
 NOSE_DOOR_CLEARANCE_M = 0.75   # nose gear door bottom above the nose wheel's ground contact, gear down
-STRUT_DROOP_M = 0.10    # extension travel beyond the static-rest pose (unloaded strut)
+STRUT_DROOP_M = 0.10    # extension of an unloaded strut beyond the static-rest pose
+LOADED_EXTENSION_M = 0.30   # extension a loaded strut may take so its wheel follows the ground under nose-down pitch
 GEAR_DOWN_POS = 0.95    # drawn struts compress only with the gear down and locked
 
-# (right, forward) of the drawn nose, left main and right main wheels
-_DRAWN_CONTACTS = tuple((p[0], p[1]) for p in (PROC_GEAR_NOSE, PROC_GEAR_MAIN_L, PROC_GEAR_MAIN_R))
+GLTF_GEAR_NODES = ("Gear_Nose", "Gear_L", "Gear_R")   # glTF gear units, same order as the physics gear
+GEAR_CONTACT_BAND_M = 0.02   # wheel points this close to the lowest vertex count as the contact patch
+
+# Drawn wheel contact per gear unit (nose, left main, right main) as (right, forward, bottom z) in the aircraft frame.
+PROC_GEAR_CONTACTS = tuple((p[0], p[1], p[2]) for p in (PROC_GEAR_NOSE, PROC_GEAR_MAIN_L, PROC_GEAR_MAIN_R))
+GearContacts = tuple[tuple[float, float, float], ...]
 
 
 def drawn_strut_compression_m(
     state: AircraftState,
     geometry: Optional[GearGeometry],
+    contacts: Optional[GearContacts] = None,
 ) -> tuple[float, float, float]:
     """Compression (m) of the drawn nose, left and right gear struts; positive = strut shorter.
 
@@ -72,17 +79,20 @@ def drawn_strut_compression_m(
     differ from the physics gear spacing. A strut that is not carrying weight hangs
     at full droop. The last two terms seat the drawn wheels on the ground at the
     (slightly nose-low) static-rest attitude, where the model root is placed with the
-    CG straight above the wheel plane. Airborne or with the gear not down the
-    drawn gear keeps its extended rest pose.
+    CG straight above the wheel plane. ``bottom_z`` lowers each unit by how far its
+    authored wheel bottom sits above the root plane, so a model whose gear is authored
+    higher still touches down. ``contacts`` defaults to the procedural overlay positions.
+    Airborne or with the gear not down the drawn gear keeps its extended rest pose.
     """
     if geometry is None or state.gear_pos < GEAR_DOWN_POS or not state.on_ground:
         return (0.0, 0.0, 0.0)
+    contacts = contacts or PROC_GEAR_CONTACTS
     d_pitch = math.radians(state.pitch_deg - geometry.rest_pitch_deg)
     d_roll = math.radians(state.roll_deg - geometry.rest_roll_deg)
     rest_pitch = math.radians(geometry.rest_pitch_deg)
     rest_roll = math.radians(geometry.rest_roll_deg)
     out = []
-    for i, (drawn_right, drawn_fwd) in enumerate(_DRAWN_CONTACTS):
+    for i, (drawn_right, drawn_fwd, bottom_z) in enumerate(contacts):
         phys_fwd, phys_right = geometry.contacts_m[i]
         if state.gear_loaded[i]:
             c = (
@@ -94,7 +104,7 @@ def drawn_strut_compression_m(
             )
         else:
             c = -STRUT_DROOP_M
-        out.append(max(-STRUT_DROOP_M, min(STRUT_STROKE_M, c)))
+        out.append(max(-LOADED_EXTENSION_M, min(STRUT_STROKE_M, c)) - bottom_z)
     return (out[0], out[1], out[2])
 
 
@@ -107,6 +117,7 @@ class ModelReport:
     rotation_applied: bool
     nose_axis_before: tuple[float, float, float]
     glb_path: str
+    gear_contacts: Optional[GearContacts] = None
 
 
 def resolve_glb_path(glb_path: str | Path | None = None) -> Path:
@@ -313,6 +324,43 @@ def neutralise_textured_materials(model: NodePath) -> int:
     return changed
 
 
+def _vertices_in(frame: NodePath, node: NodePath) -> np.ndarray:
+    """All vertices under ``node`` (inclusive) as an (N, 3) array in the ``frame`` coordinates."""
+    rows: list[tuple[float, float, float]] = []
+    geom_nodes = list(node.find_all_matches("**/+GeomNode"))
+    if node.node().is_geom_node():
+        geom_nodes.insert(0, node)
+    for gnp in geom_nodes:
+        mat = gnp.get_mat(frame)
+        gn = gnp.node()
+        for i in range(gn.get_num_geoms()):
+            reader = GeomVertexReader(gn.get_geom(i).get_vertex_data(), "vertex")
+            while not reader.is_at_end():
+                p = mat.xform_point(reader.get_data3())
+                rows.append((p.x, p.y, p.z))
+    return np.asarray(rows, dtype=float).reshape(-1, 3)
+
+
+def measure_gear_contacts(root: NodePath) -> Optional[GearContacts]:
+    """Contact point of each glTF gear unit as (right, forward, bottom z) in the aircraft frame.
+
+    The contact is the centre of the lowest wheel points; ``bottom_z`` is how far the
+    authored wheel bottom sits above the root plane. Returns None if a gear unit is missing.
+    """
+    contacts = []
+    for name in GLTF_GEAR_NODES:
+        node = root.find("**/" + name)
+        if node.is_empty():
+            return None
+        pts = _vertices_in(root, node)
+        if pts.size == 0:
+            return None
+        z_min = float(pts[:, 2].min())
+        low = pts[pts[:, 2] <= z_min + GEAR_CONTACT_BAND_M]
+        contacts.append((float(low[:, 0].mean()), float(low[:, 1].mean()), z_min))
+    return tuple(contacts)
+
+
 def load_aircraft(base, glb_path: str | Path | None = None) -> NodePath:
     """Load the aircraft glTF and return its root NodePath (under ``base.render``).
 
@@ -343,9 +391,12 @@ def load_aircraft(base, glb_path: str | Path | None = None) -> NodePath:
         log.warning("Model length %.2f m rescaled by %.4f to %.2f m", length, scale, EXPECTED_LENGTH_M)
         length = EXPECTED_LENGTH_M
 
+    gear_contacts = measure_gear_contacts(root)
+    if gear_contacts is None:
+        log.warning("Model %s has no Gear_Nose/Gear_L/Gear_R units; drawn gear uses the procedural reference", path.name)
     root.set_python_tag(
         "report",
-        ModelReport(length, scale, rotated, nose_before, str(path)),
+        ModelReport(length, scale, rotated, nose_before, str(path), gear_contacts),
     )
     root.reparent_to(base.render)
     log.info("Loaded %s: length %.2f m", path.name, length)
