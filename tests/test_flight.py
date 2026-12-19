@@ -479,3 +479,29 @@ def test_g_limiter_full_pull_banked_turn_has_no_pitch_buzz():
     assert max(cmds) - min(cmds) < 0.5, (min(cmds), max(cmds))
     assert max(gs) - min(gs) < 0.8, (min(gs), max(gs))
     assert 8.5 <= max(gs) < 9.5, max(gs)
+
+
+def test_g_limiter_roll_taps_during_high_g_pull_do_not_buzz_stabilators():
+    model = _make(terrain=lambda x, y: 0.0)
+    model.reset(*ORIGIN, 2200.0, 90.0, 750.0, False)
+    ctl = ControlInputs(throttle=1.0, afterburner=True, gear_down=False)
+    _run(model, 2.0, ctl)
+    stabs, gs, roll = [], [], 0.0
+    t = 0.0
+    for i in range(60 * 14):
+        s = model.step(1 / 60, ctl)
+        t += 1 / 60
+        if t < 2.5:
+            ctl.roll = max(-1.0, min(1.0, (65.0 - s.roll_deg) * 0.05))
+            ctl.pitch = 1.0 if (s.roll_deg > 55.0 and t > 1.5) else 0.0
+            continue
+        ctl.pitch = 1.0
+        want = (1.0 if (t - 2.5) % 2.0 < 0.3 else 0.0) * (1.0 if int((t - 2.5) / 2) % 2 == 0 else -1.0)
+        roll += max(-0.05, min(0.05, want - roll))
+        ctl.roll = roll
+        if t > 4.0:
+            stabs.append(model._get("fcs/elevator-pos-deg"))
+            gs.append(model._get("accelerations/Nz"))
+    assert not s.crashed
+    assert max(stabs) - min(stabs) < 8.0, (min(stabs), max(stabs))
+    assert max(gs) < 10.0, max(gs)
