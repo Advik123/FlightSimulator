@@ -10,7 +10,7 @@ from panda3d.core import NodePath
 
 from f22sim import effects as fx
 from f22sim.effects import (
-    DRY_PLUME_ALPHA, AB_PLUME_ALPHA, AfterburnerGlow, FlightEffects, SmokeTrail,
+    AB_PLUME_ALPHA, AB_SPRITE_ALPHA, AfterburnerGlow, FlightEffects, SmokeTrail,
     SMOKE_EMITTERS_M, speed_factor,
 )
 from tests.conftest import ROOT
@@ -134,21 +134,22 @@ def test_reset_clears_puffs(scene):
     assert not np.any(trail._rows)
 
 
-def test_afterburner_glow_is_faint_dry_and_bright_when_lit(scene):
+def test_afterburner_glow_is_off_when_dry_and_bright_when_lit(scene):
     _, aircraft = scene
     glow = AfterburnerGlow(aircraft)
     for _ in range(180):
         glow.update(DT, False)
     assert glow.level < 0.01
     dry = [p.get_color_scale()[3] for p in glow._plumes]
-    assert all(a == pytest.approx(DRY_PLUME_ALPHA, abs=1e-3) for a in dry)
+    assert all(a == pytest.approx(0.0, abs=1e-6) for a in dry)
+    assert all(p.get_color_scale()[3] == pytest.approx(0.0, abs=1e-6) for p in glow._sprites)
 
     for _ in range(120):
         glow.update(DT, True)
     assert glow.level > 0.99
     lit = [p.get_color_scale()[3] for p in glow._plumes]
     assert all(a == pytest.approx(AB_PLUME_ALPHA, abs=1e-3) for a in lit)
-    assert AB_PLUME_ALPHA > 5.0 * DRY_PLUME_ALPHA
+    assert all(p.get_color_scale()[3] == pytest.approx(AB_SPRITE_ALPHA, abs=1e-3) for p in glow._sprites)
 
 
 def test_afterburner_glow_ramps_up_and_down(scene):

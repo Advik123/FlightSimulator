@@ -72,8 +72,6 @@ GLOW_SPRITE_SIZE_M = 2.2
 
 AB_TAU_UP_S = 0.20
 AB_TAU_DOWN_S = 0.35
-DRY_PLUME_ALPHA = 0.05
-DRY_SPRITE_ALPHA = 0.03
 AB_PLUME_ALPHA = 0.6
 AB_SPRITE_ALPHA = 0.6
 
@@ -318,7 +316,9 @@ class SmokeTrail:
 
 
 class AfterburnerGlow:
-    """Glow at each nozzle: a faint dry plume normally, a bright plume and bloom sprite with afterburner.
+    """Glow at each nozzle: nothing with the afterburner off, a bright plume and bloom sprite with it on.
+
+    Additive light stays visible as an outline on a bright sky even at low alpha, so the dry state is fully off.
 
     ``level`` (0 = dry, 1 = full afterburner) eases toward the afterburner state so
     the glow lights and dies down over a fraction of a second.
@@ -361,8 +361,8 @@ class AfterburnerGlow:
         self._apply_level()
 
     def _apply_level(self) -> None:
-        plume_alpha = DRY_PLUME_ALPHA + (AB_PLUME_ALPHA - DRY_PLUME_ALPHA) * self.level
-        sprite_alpha = DRY_SPRITE_ALPHA + (AB_SPRITE_ALPHA - DRY_SPRITE_ALPHA) * self.level
+        plume_alpha = AB_PLUME_ALPHA * self.level
+        sprite_alpha = AB_SPRITE_ALPHA * self.level
         for plume in self._plumes:
             plume.set_color_scale(1.0, 1.0, 1.0, plume_alpha)
         for sprite in self._sprites:

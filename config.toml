@@ -54,7 +54,7 @@ zenith_color = [0.26, 0.48, 0.84]
 [effects]
 # Visual only: neither switch changes the flight model.
 smoke = true                  # wing-tip and tail smoke; grows with true airspeed (none below ~117 kt, full by ~430 kt)
-afterburner_glow = true       # nozzle glow: faint dry exhaust, bright plume with afterburner
+afterburner_glow = true       # nozzle glow, lit only with afterburner (off otherwise)
 
 [flight]
 jsbsim_model = "f16"          # "f16" (default, JSBSim official F-16 FCS) or "f22" (bundled legacy F-22)
