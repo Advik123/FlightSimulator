@@ -1,7 +1,7 @@
 """Visual-only effects: speed-driven trailing smoke and afterburner exhaust glow.
 
 Nothing here feeds back into the flight model. Smoke puffs live in world space,
-so the trail stays where the jet left it and streaks out as the jet gets faster.
+so the trail stays where the jet left it and stretches out as the jet gets faster.
 The exhaust glow is parented to the airframe, so it follows attitude and hides
 with the airframe in cockpit view.
 """
@@ -34,20 +34,19 @@ from f22sim.camera import smoothing_alpha
 from f22sim.shaders.material import tileable_noise
 
 SMOKE_LOW_TAS_MPS = 60.0       # ~117 kt: no smoke at or below this true airspeed
-SMOKE_FULL_TAS_MPS = 220.0     # ~428 kt: full trail at or above this
-SMOKE_MIN_RATE_PER_S = 3.0     # puffs per emitter per second just above the threshold
-SMOKE_MAX_RATE_PER_S = 50.0    # puffs per emitter per second at full speed
+SMOKE_FULL_TAS_MPS = 220.0     # ~428 kt: full smoke density at or above this
+SMOKE_SPACING_M = 2.0          # a puff is shed every this many metres of flight, so the trail stays continuous
+SMOKE_RATE_CAP_TAS_MPS = 300.0 # above this the emission rate stops rising, which bounds the puff pool
 SMOKE_LIFE_S = (2.0, 4.5)      # puff lifetime, slow to fast
 SMOKE_FADE_IN_S = 0.01         # a fresh puff reaches full opacity this quickly, so it is visible right behind the jet
-SMOKE_SIZE_START_M = (1.6, 2.4)
-SMOKE_SIZE_END_M = (3.0, 7.0)
-SMOKE_STREAK_M = 60.0          # how far a puff streaks back along the flight path at full speed
-SMOKE_TAIL_ALPHA = 0.25        # opacity of the trailing end of a streak, relative to its leading end
+SMOKE_SIZE_START_M = (1.6, 2.4)  # puff diameter when shed
+SMOKE_SIZE_END_M = (3.5, 5.0)    # puff diameter at end of life
+SMOKE_STRETCH = 0.6            # elongation along the flight path at full speed (0 = round)
 SMOKE_PEAK_ALPHA = 0.8
 SMOKE_COLOR = (0.94, 0.94, 0.92)
-# Full-speed emission keeps about rate * life * emitters = 675 puffs alive; the pool must exceed that or the
+# Full-speed emission keeps about 2000 puffs alive across the three emitters. The pool must exceed that or the
 # last emitter (the tail) is starved while the wing tips take every free slot.
-SMOKE_MAX_PUFFS = 1024
+SMOKE_MAX_PUFFS = 2560
 SMOKE_JITTER_M = 0.5
 SMOKE_DRAG_PER_S = 0.8
 SMOKE_DRIFT_MPS = 0.4
@@ -78,7 +77,6 @@ AB_TAU_DOWN_S = 0.35
 AB_PLUME_ALPHA = 0.6
 AB_SPRITE_ALPHA = 0.6
 
-_STREAK_UV = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], dtype=np.float32)
 _QUAD_TRIS = np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int64)
 _ROW = 9  # floats per vertex: position (3), RGBA colour (4), texcoord (2)
 
@@ -164,26 +162,10 @@ def _radial_texture(size: int, falloff, inner_rgb, outer_rgb, seed: int, noise: 
     return tex
 
 
-def _streak_texture(size: int = 64, seed: int = 7) -> Texture:
-    """Soft across the streak's width, uniform along its length (the tail fade is per-vertex)."""
-    across = np.linspace(0.0, 1.0, size, dtype=np.float32)
-    profile = np.clip(1.0 - np.abs(2.0 * across - 1.0), 0.0, 1.0) ** 1.5
-    alpha = np.tile(profile[None, :], (size, 1)) * (0.8 + 0.2 * tileable_noise(size, 4, seed))
-    data = np.clip(np.stack([np.ones_like(alpha)] * 3 + [alpha], axis=-1) * 255.0, 0, 255).astype(np.uint8)
-    tex = Texture(f"effects-streak-{seed}")
-    tex.setup_2d_texture(size, size, Texture.T_unsigned_byte, Texture.F_rgba8)
-    tex.set_ram_image(np.ascontiguousarray(data).tobytes())
-    tex.set_wrap_u(SamplerState.WM_clamp)
-    tex.set_wrap_v(SamplerState.WM_clamp)
-    tex.set_minfilter(SamplerState.FT_linear)
-    tex.set_magfilter(SamplerState.FT_linear)
-    return tex
-
-
 def _puff_texture() -> Texture:
-    """Round soft blob for the puff head: faces the camera, so it stays visible when the streak is seen end-on."""
-    return _radial_texture(64, lambda r: np.clip(1.0 - r, 0.0, 1.0) ** 1.5,
-                           (1.0, 1.0, 1.0), (1.0, 1.0, 1.0), seed=3, noise=0.2)
+    """Soft round puff: alpha reaches zero at every edge, so a puff never shows a straight border or seam."""
+    return _radial_texture(64, lambda r: np.clip(1.0 - r, 0.0, 1.0) ** 1.1,
+                           (1.0, 1.0, 1.0), (1.0, 1.0, 1.0), seed=5, noise=0.5)
 
 
 def _glow_texture() -> Texture:
@@ -196,12 +178,12 @@ def _additive_blend() -> ColorBlendAttrib:
 
 
 class SmokeTrail:
-    """Stretched, camera-facing smoke puffs shed from the wing tips.
+    """Soft, camera-facing smoke puffs shed from the wing tips and tail.
 
-    Emission rate, puff size, lifetime, streak length and opacity all scale with
-    ``speed_factor``: no trail at taxi or low speed, a long dense streaked trail
-    at high speed. Puffs are spawned along the emitter's path between frames so
-    the trail stays continuous at high speed.
+    Puffs are shed every ``SMOKE_SPACING_M`` of flight, so the trail has no gaps at any speed. Each puff is a
+    rotated soft blob that grows, stretches slightly along the flight path at speed, and fades with age.
+    Emission rate, life, size and opacity scale with ``speed_factor``: no trail at taxi or low speed, a dense
+    long trail at high speed.
     """
 
     def __init__(self, parent: NodePath, emitter_count: int = len(SMOKE_EMITTERS_M)) -> None:
@@ -219,23 +201,19 @@ class SmokeTrail:
         self._life = np.zeros(n, np.float32)
         self._size0 = np.zeros(n, np.float32)
         self._size1 = np.zeros(n, np.float32)
-        self._streak = np.zeros(n, np.float32)
         self._peak = np.zeros(n, np.float32)
+        self._stretch = np.zeros(n, np.float32)
+        self._angle = np.zeros(n, np.float32)
         self._acc = np.zeros(emitter_count, np.float64)
         self._prev_emitters: Optional[np.ndarray] = None
         self._rng = np.random.default_rng(1)
         self._rows = np.zeros((n, 4, _ROW), np.float32)
-        self._head_rows = np.zeros((n, 4, _ROW), np.float32)
         tris = (np.arange(n, dtype=np.int64)[:, None, None] * 4 + _QUAD_TRIS[None, :, :]).reshape(-1, 3)
         geom_node = _triangle_geom("smoke-puffs", self._rows.reshape(-1, _ROW), tris, usage=Geom.UH_dynamic)
         # Puffs move every frame, so the bounds of the initial buffer would be stale; never cull the trail.
         geom_node.set_bounds(OmniBoundingVolume())
         self._vdata = geom_node.modify_geom(0).modify_vertex_data()
-        self.node.attach_new_node(geom_node).set_texture(_streak_texture())
-        head_node = _triangle_geom("smoke-heads", self._head_rows.reshape(-1, _ROW), tris, usage=Geom.UH_dynamic)
-        head_node.set_bounds(OmniBoundingVolume())
-        self._head_vdata = head_node.modify_geom(0).modify_vertex_data()
-        self.node.attach_new_node(head_node).set_texture(_puff_texture())
+        self.node.attach_new_node(geom_node).set_texture(_puff_texture())
         self.live_count = 0
 
     def reset(self) -> None:
@@ -245,9 +223,7 @@ class SmokeTrail:
         self._prev_emitters = None
         self.live_count = 0
         self._rows[:] = 0.0
-        self._head_rows[:] = 0.0
         self._write(self._rows.reshape(-1, _ROW))
-        self._write(self._head_rows.reshape(-1, _ROW), self._head_vdata)
 
     def update(self, dt: float, emitters: np.ndarray, speed_mps: float, cam_pos: Sequence[float],
                flight_dir: Sequence[float], emitting: bool = True) -> None:
@@ -262,12 +238,12 @@ class SmokeTrail:
             self._pos[live] += self._vel[live] * dt
             self._vel[live] *= math.exp(-SMOKE_DRAG_PER_S * dt)
             if emitting and s > 0.0:
-                self._spawn(dt, s, emitters)
+                self._spawn(dt, s, speed_mps, emitters)
         self._prev_emitters = emitters.copy()
         self._draw(np.asarray(cam_pos, dtype=np.float32), np.asarray(flight_dir, dtype=np.float32))
 
-    def _spawn(self, dt: float, s: float, emitters: np.ndarray) -> None:
-        rate = _lerp((SMOKE_MIN_RATE_PER_S, SMOKE_MAX_RATE_PER_S), s)
+    def _spawn(self, dt: float, s: float, speed_mps: float, emitters: np.ndarray) -> None:
+        rate = s * min(max(float(speed_mps), 0.0), SMOKE_RATE_CAP_TAS_MPS) / SMOKE_SPACING_M
         life = _lerp(SMOKE_LIFE_S, s)
         size0 = _lerp(SMOKE_SIZE_START_M, s)
         size1 = _lerp(SMOKE_SIZE_END_M, s)
@@ -293,19 +269,18 @@ class SmokeTrail:
             self._life[idx] = life * self._rng.uniform(0.8, 1.2, n)
             self._size0[idx] = size0 * self._rng.uniform(0.8, 1.2, n)
             self._size1[idx] = size1 * self._rng.uniform(0.8, 1.2, n)
-            self._streak[idx] = SMOKE_STREAK_M * s
+            self._stretch[idx] = SMOKE_STRETCH * s
             self._peak[idx] = SMOKE_PEAK_ALPHA * s * self._rng.uniform(0.7, 1.0, n)
+            self._angle[idx] = self._rng.uniform(0.0, math.tau, n)
 
     def _draw(self, cam: np.ndarray, flight_dir: np.ndarray) -> None:
         idx = np.flatnonzero(self._age < self._life)
         self.live_count = int(idx.size)
         rows = self._rows
-        heads = self._head_rows
         rows[:] = 0.0
-        heads[:] = 0.0
         if idx.size:
             t = np.clip(self._age[idx] / self._life[idx], 0.0, 1.0)
-            width = self._size0[idx] + (self._size1[idx] - self._size0[idx]) * t
+            size = self._size0[idx] + (self._size1[idx] - self._size0[idx]) * t
             alpha = self._peak[idx] * np.minimum(1.0, self._age[idx] / SMOKE_FADE_IN_S) * (1.0 - t)
             d = flight_dir.astype(np.float32)
             norm = float(np.linalg.norm(d))
@@ -313,42 +288,40 @@ class SmokeTrail:
             pos = self._pos[idx]
             view = cam[None, :] - pos
             view /= np.maximum(np.linalg.norm(view, axis=1, keepdims=True), 1e-6)
-            right = np.cross(view, d[None, :])
-            right /= np.maximum(np.linalg.norm(right, axis=1, keepdims=True), 1e-6)
-            half = (width * 0.5)[:, None] * right
-            trail = (self._streak[idx] + width * 0.5)[:, None] * d[None, :]
-            lead_l, lead_r = pos - half, pos + half
-            tail_l, tail_r = lead_l - trail, lead_r - trail
-            rows[idx, 0, 0:3] = lead_l
-            rows[idx, 1, 0:3] = lead_r
-            rows[idx, 2, 0:3] = tail_r
-            rows[idx, 3, 0:3] = tail_l
+
+            # Screen-plane axes: "along" is the flight direction as seen by the camera, "across" completes the basis.
+            # Each quad faces the camera, so a puff never collapses when the trail points at the lens.
+            along = d[None, :] - (view @ d)[:, None] * view
+            along_len = np.linalg.norm(along, axis=1, keepdims=True)
+            fallback_a = np.cross(view, np.array([0.0, 0.0, 1.0], np.float32))
+            fallback_b = np.cross(view, np.array([1.0, 0.0, 0.0], np.float32))
+            fallback = np.where((np.linalg.norm(fallback_a, axis=1) >= np.linalg.norm(fallback_b, axis=1))[:, None],
+                                fallback_a, fallback_b)
+            fallback /= np.maximum(np.linalg.norm(fallback, axis=1, keepdims=True), 1e-6)
+            along = np.where(along_len > 1e-3, along / np.maximum(along_len, 1e-6), fallback)
+            across = np.cross(view, along)
+
+            half_across = (size * 0.5)[:, None]
+            half_along = (size * 0.5 * (1.0 + self._stretch[idx]))[:, None]
+            ca = across * half_across
+            cl = along * half_along
+            corners = (pos - ca - cl, pos + ca - cl, pos + ca + cl, pos - ca + cl)
+            signs = ((-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0))
+
+            cos_a = np.cos(self._angle[idx])
+            sin_a = np.sin(self._angle[idx])
+            for k, (corner, (sx, sy)) in enumerate(zip(corners, signs)):
+                rows[idx, k, 0:3] = corner
+                u = 0.5 + 0.5 * (cos_a * sx - sin_a * sy)
+                v = 0.5 + 0.5 * (sin_a * sx + cos_a * sy)
+                rows[idx, k, 7] = u
+                rows[idx, k, 8] = v
             rows[idx, :, 3:6] = SMOKE_COLOR
-            rows[idx, 0:2, 6] = alpha[:, None]
-            rows[idx, 2:4, 6] = (alpha * SMOKE_TAIL_ALPHA)[:, None]
-            rows[idx, :, 7:9] = _STREAK_UV
-
-            # The streak is a strip along the flight path, so seen head-on it collapses to nothing.
-            # A camera-facing disc at the puff centre keeps the puff visible from behind.
-            a1 = np.cross(view, np.array([0.0, 0.0, 1.0], np.float32))
-            a2 = np.cross(view, np.array([1.0, 0.0, 0.0], np.float32))
-            across = np.where((np.linalg.norm(a1, axis=1) >= np.linalg.norm(a2, axis=1))[:, None], a1, a2)
-            across /= np.maximum(np.linalg.norm(across, axis=1, keepdims=True), 1e-6)
-            up = np.cross(view, across)
-            radius = (width * 0.5)[:, None]
-            heads[idx, 0, 0:3] = pos - across * radius - up * radius
-            heads[idx, 1, 0:3] = pos + across * radius - up * radius
-            heads[idx, 2, 0:3] = pos + across * radius + up * radius
-            heads[idx, 3, 0:3] = pos - across * radius + up * radius
-            heads[idx, :, 3:6] = SMOKE_COLOR
-            heads[idx, :, 6] = alpha[:, None]
-            heads[idx, :, 7:9] = _STREAK_UV
+            rows[idx, :, 6] = alpha[:, None]
         self._write(rows.reshape(-1, _ROW))
-        self._write(heads.reshape(-1, _ROW), self._head_vdata)
 
-    def _write(self, rows: np.ndarray, vdata=None) -> None:
-        target = self._vdata if vdata is None else vdata
-        target.modify_array(0).modify_handle().set_data(np.ascontiguousarray(rows, np.float32).tobytes())
+    def _write(self, rows: np.ndarray) -> None:
+        self._vdata.modify_array(0).modify_handle().set_data(np.ascontiguousarray(rows, np.float32).tobytes())
 
 
 class AfterburnerGlow:
