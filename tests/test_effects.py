@@ -74,24 +74,65 @@ def test_smoke_grows_with_speed(scene):
     assert fast.live_count > slow.live_count > 0
     live_slow = slow._age < slow._life
     live_fast = fast._age < fast._life
-    assert fast._streak[live_fast].mean() > slow._streak[live_slow].mean() > 0.0
+    assert fast._stretch[live_fast].mean() > slow._stretch[live_slow].mean() >= 0.0
+    assert fast._size1[live_fast].mean() > slow._size1[live_slow].mean() > 0.0
     assert fast._peak[live_fast].mean() > 3.0 * slow._peak[live_slow].mean()
     assert fast._life[live_fast].mean() > slow._life[live_slow].mean()
 
 
-def test_streaks_trail_behind_the_leading_edge(scene):
+def test_puff_texture_fades_to_zero_at_every_edge():
+    tex = fx._puff_texture()
+    size = tex.get_x_size()
+    alpha = np.frombuffer(bytes(tex.get_ram_image()), np.uint8).reshape(tex.get_y_size(), size, 4)[..., 3]
+    border = np.concatenate([alpha[0], alpha[-1], alpha[:, 0], alpha[:, -1]])
+    assert border.max() == 0
+    assert alpha[size // 2, size // 2] > 100
+
+
+def test_puff_quads_face_the_camera_and_stay_round_at_speed(scene):
     render, _ = scene
     trail = SmokeTrail(render)
     fwd = np.array([0.0, 1.0, 0.0], np.float32)
-    _run_smoke(trail, 3.0, 400.0 * KT)
-    rows = trail._rows
+    cam = np.array([0.0, -40.0, 800.0], np.float32)
+    emit = _emitters_at(np.array([0.0, 0.0, 800.0], np.float32))
+    for _ in range(20):
+        trail.update(DT, emit, 450.0 * KT, cam, fwd)
     live = np.flatnonzero(trail._age < trail._life)
-    assert live.size > 0
-    lead = rows[live, 0, 0:3] + rows[live, 1, 0:3]
-    tail = rows[live, 2, 0:3] + rows[live, 3, 0:3]
-    along = ((tail - lead) * 0.5) @ fwd
-    assert np.all(along < 0.0)
-    assert np.all(rows[live, 2, 6] <= rows[live, 0, 6] + 1e-6)
+    rows = trail._rows[live]
+    width = np.linalg.norm(rows[:, 2, 0:3] - rows[:, 0, 0:3], axis=1)
+    assert live.size > 0 and np.all(width > 0.5)
+    normal = np.cross(rows[:, 1, 0:3] - rows[:, 0, 0:3], rows[:, 3, 0:3] - rows[:, 0, 0:3])
+    normal /= np.linalg.norm(normal, axis=1, keepdims=True)
+    view = cam[None, :] - (rows[:, 0, 0:3] + rows[:, 2, 0:3]) * 0.5
+    view /= np.linalg.norm(view, axis=1, keepdims=True)
+    assert np.all(np.abs(np.sum(normal * view, axis=1)) > 0.999)
+    assert np.all(rows[:, :, 6] == rows[:, :1, 6])
+
+
+def test_fresh_puffs_are_opaque_right_behind_the_jet(scene):
+    render, _ = scene
+    trail = SmokeTrail(render)
+    _run_smoke(trail, 3.0, 450.0 * KT)
+    young = (trail._age >= DT) & (trail._age < 0.1) & (trail._age < trail._life)
+    assert young.sum() > 0
+    assert np.all(trail._rows[young, 0, 6] >= 0.5 * trail._peak[young])
+
+
+def test_full_speed_emission_reaches_the_tail_emitter(scene):
+    render, _ = scene
+    trail = SmokeTrail(render)
+    fwd = np.array([0.0, 1.0, 0.0], np.float32)
+    cam = np.array([0.0, -40.0, 812.0], np.float32)
+    speed = 450.0 * KT
+    origin = np.array([0.0, 0.0, 800.0], np.float32)
+    for _ in range(int(10.0 / DT)):
+        origin = origin + fwd * speed * DT
+        trail.update(DT, _emitters_at(origin), speed, cam, fwd)
+    live = trail._age < trail._life
+    x = trail._pos[live, 0]
+    wing_each = np.count_nonzero(np.abs(x) > 4.0) / 2.0
+    tail = np.count_nonzero(np.abs(x) < 2.5)
+    assert wing_each > 0 and tail >= 0.93 * wing_each
 
 
 def test_puffs_stay_in_world_space(scene):

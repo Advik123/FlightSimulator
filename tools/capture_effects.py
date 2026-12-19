@@ -18,12 +18,17 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = Path("/opt/cursor/artifacts/effects")
 SETTLE_S = 8.0
 ROLL_SETTLE_S = 12.0  # takeoff roll from the threshold, reaching about 280 kt on the ground
+BANK_STICK_S = 2.0    # roll stick held this long for banked scenes, then released so roll hold keeps the bank
 
 # kts, afterburner, camera mode, aircraft-relative pose (cam_xyz, look_xyz) or None for the rig's own pose
 SCENES: dict[str, dict] = {
     "chase_smoke_low_150kt": dict(kts=150.0, ab=False, mode="chase", pose=None),
     "chase_smoke_medium_300kt": dict(kts=300.0, ab=False, mode="chase", pose=None),
     "chase_smoke_high_450kt": dict(kts=450.0, ab=False, mode="chase", pose=None),
+    "chase_smoke_high_612kt": dict(kts=612.0, ab=False, mode="chase", pose=None),
+    "chase_banked_612kt": dict(kts=612.0, ab=False, mode="chase", pose=None, roll=0.2),
+    "chase_high_690kt_ab_on": dict(kts=690.0, ab=True, mode="chase", pose=None),
+    "rear_ab_on_769kt": dict(kts=769.0, ab=True, mode="chase", pose=None),
     "rear_ab_off": dict(kts=300.0, ab=False, mode="chase",
                         pose=((0.0, -26.0, 2.5), (0.0, -9.0, 2.0))),
     "rear_ab_on": dict(kts=300.0, ab=True, mode="chase",
@@ -58,10 +63,13 @@ def run_scene(name: str, out_dir: Path) -> int:
     cfg["graphics"].update(width=1280, height=720)
     app = SimApp(cfg, offscreen=True)
     app.camera_rig.set_mode(spec["mode"])
-    ctl = ControlInputs(throttle=app.flight.trim_throttle, afterburner=spec["ab"])
+    ctl = ControlInputs(throttle=app.flight.trim_throttle, afterburner=spec["ab"], roll=spec.get("roll", 0.0))
     app.input.poll = lambda dt: ctl
     settle_s = ROLL_SETTLE_S if runway else SETTLE_S
-    for _ in range(int(settle_s * 60)):
+    roll_hold_frames = int(BANK_STICK_S * 60)
+    for frame in range(int(settle_s * 60)):
+        if frame == roll_hold_frames:
+            ctl.roll = 0.0
         app.advance(1 / 60)
 
     pose = spec["pose"]
@@ -81,7 +89,7 @@ def run_scene(name: str, out_dir: Path) -> int:
     print(
         f"OK {name}: TAS={app.state.tas_mps / 0.514444:.0f} kt IAS={app.state.ias_kts:.0f} "
         f"puffs={app.effects.smoke_puffs} AB_level={app.effects.afterburner_level:.2f} "
-        f"camera={app.camera_rig.mode} -> {out}",
+        f"roll={app.state.roll_deg:.0f} camera={app.camera_rig.mode} -> {out}",
         flush=True,
     )
     app.destroy()
