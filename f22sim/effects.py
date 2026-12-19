@@ -50,6 +50,11 @@ SMOKE_DRAG_PER_S = 0.8
 SMOKE_DRIFT_MPS = 0.4
 DIRECTION_TAU_S = 0.1
 TELEPORT_M = 200.0             # a jump this large in one frame is a reset, not flight
+# The runway strip is in the "fixed" bin at draw order 30 and writes depth. These layers
+# do not write depth, so they must draw after it or the strip paints over them.
+EFFECTS_BIN = "fixed"
+SMOKE_DRAW_ORDER = 35
+GLOW_DRAW_ORDER = 36
 
 # Smoke shedding points in aircraft coordinates: both wing tips and the tail, above the nozzle flap.
 SMOKE_EMITTERS_M = ((6.5, -4.4, 2.0), (-6.5, -4.4, 2.0), (0.0, -9.0, 3.2))
@@ -199,7 +204,7 @@ class SmokeTrail:
         self.node.set_two_sided(True)
         self.node.set_light_off(1)
         self.node.set_shader_off(1)
-        self.node.set_bin("transparent", 30)
+        self.node.set_bin(EFFECTS_BIN, SMOKE_DRAW_ORDER)
         n = SMOKE_MAX_PUFFS
         self._pos = np.zeros((n, 3), np.float32)
         self._vel = np.zeros((n, 3), np.float32)
@@ -326,7 +331,7 @@ class AfterburnerGlow:
         self.root.set_depth_write(False)
         self.root.set_attrib(_additive_blend())
         self.root.set_transparency(TransparencyAttrib.M_alpha)
-        self.root.set_bin("transparent", 31)
+        self.root.set_bin(EFFECTS_BIN, GLOW_DRAW_ORDER)
         self.level = 0.0
         self._time = 0.0
         self.nozzles: list[NodePath] = []
