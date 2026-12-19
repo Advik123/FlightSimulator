@@ -75,6 +75,9 @@ ROLL_RATE_NORM_PER_RAD_S = 0.31821   # JSBSim F-16 fcs/roll-rate-norm gain
 N_BIAS_TAU_S = 4.0
 N_BIAS_MAX_BANK_DEG = 20.0
 N_BIAS_LIMIT_G = 0.05    # the real accelerometer-vs-kinematic offset is a few thousandths of a G
+F16_SPEEDBRAKE_CD = 0.06            # pure drag ΔCD at full deflection (replaces buggy stock F-16 tables)
+F16_SPEEDBRAKE_RATE_PER_S = 1.0     # matches f16.xml 0->60 deg traverse in 1.0 s
+F16_SPEEDBRAKE_GEAR_DOWN_MAX = 43.0 / 60.0  # matches f16.xml gear-down 43 deg limit
 
 DIRT_ROLLING_FRICTION_MULT = 3.5
 DIRT_EXTRA_BRAKE = 0.12
@@ -94,6 +97,7 @@ class _ModelProfile:
     tef_scale: float                 # divisor (with sign) so +1 = TE up
     lef_prop: str                    # leading-edge flap position (0..1, 1 = down)
     speedbrake_binary: bool          # True when FCS switch tests speedbrake-cmd-norm eq 1
+    speedbrake_drag_cd: Optional[float] = None  # if set, bypass stock SB aero and apply pure drag
 
 
 _F16_PROFILE = _ModelProfile(
@@ -110,6 +114,7 @@ _F16_PROFILE = _ModelProfile(
     tef_scale=-1.0,
     lef_prop="fcs/lef-control",
     speedbrake_binary=True,
+    speedbrake_drag_cd=F16_SPEEDBRAKE_CD,
 )
 
 _F22_PROFILE = _ModelProfile(
@@ -203,6 +208,7 @@ class FlightModel:
         self._over_g_s = 0.0
         self._g_filt = 1.0
         self._g_reg = 1.0
+        self._sb_pos = 0.0
         self._ground_offset_m = 0.0
         self._last_state = AircraftState()
         self._last_reset: Optional[tuple] = None
@@ -452,6 +458,7 @@ class FlightModel:
         self._over_g_s = 0.0
         self._g_filt = 1.0
         self._g_reg = 1.0
+        self._sb_pos = 0.0
         self._was_airborne = not on_ground
         self._last_reset = (lat, lon, alt_msl_m, heading_deg, speed_kts, on_ground)
         x, y = self._frame.to_local(lat, lon)
@@ -743,6 +750,8 @@ class FlightModel:
         max_steps = int(math.ceil(MAX_FRAME_DT_S * self._rate_hz)) + 1
         steps = 0
         while self._accumulator >= step_s and steps < max_steps:
+            if self._profile.speedbrake_drag_cd is not None and self._sb_pos > 0.0:
+                self._apply_speedbrake_drag()
             self._fdm.run()
             self._accumulator -= step_s
             self._sim_time += step_s
@@ -877,6 +886,56 @@ class FlightModel:
         ))
         self._set("fcs/pitch-trim-cmd-norm", -demand)
 
+    def _set_speedbrake(self, cmd: float, gear_down: bool, dt: float) -> None:
+        """Apply speedbrake command.
+
+        JSBSim's stock F-16 speedbrake tables inject huge positive lift
+        (CLDsb ~= +0.37/rad) and negative drag at low/negative AoA, forcing
+        the 1-G loop to drop the nose 4-6 deg on extension. For profiles that
+        set ``speedbrake_drag_cd``, keep the stock FCS speedbrake retracted
+        and apply pure drag along -V through the CG-located hook reaction.
+        """
+        p = self._profile
+        sb = _clamp(cmd, 0.0, 1.0)
+        if p.speedbrake_drag_cd is None:
+            if p.speedbrake_binary:
+                sb = 1.0 if sb >= 0.5 else 0.0
+            self._set("fcs/speedbrake-cmd-norm", sb)
+            return
+        self._set("fcs/speedbrake-cmd-norm", 0.0)
+        target = (1.0 if sb >= 0.5 else 0.0) if p.speedbrake_binary else sb
+        if gear_down:
+            target *= F16_SPEEDBRAKE_GEAR_DOWN_MAX
+        if dt > 0.0:
+            step = F16_SPEEDBRAKE_RATE_PER_S * dt
+            if self._sb_pos < target:
+                self._sb_pos = min(target, self._sb_pos + step)
+            elif self._sb_pos > target:
+                self._sb_pos = max(target, self._sb_pos - step)
+        self._apply_speedbrake_drag()
+
+    def _apply_speedbrake_drag(self) -> None:
+        cd_sb = self._profile.speedbrake_drag_cd
+        if cd_sb is None:
+            return
+        if self._sb_pos <= 0.0:
+            self._set("external_reactions/hook/magnitude", 0.0)
+            return
+        qbar = max(0.0, _finite(self._get("aero/qbar-psf"), 0.0))
+        sw = max(0.0, _finite(self._get("metrics/Sw-sqft"), 0.0))
+        drag_lbs = qbar * sw * cd_sb * self._sb_pos
+        alpha = _finite(self._get("aero/alpha-rad"), 0.0)
+        beta = _finite(self._get("aero/beta-rad"), 0.0)
+        ca, sa = math.cos(alpha), math.sin(alpha)
+        cb, sb = math.cos(beta), math.sin(beta)
+        self._set("external_reactions/hook/location-x-in", _finite(self._get("inertia/cg-x-in"), 0.0))
+        self._set("external_reactions/hook/location-y-in", _finite(self._get("inertia/cg-y-in"), 0.0))
+        self._set("external_reactions/hook/location-z-in", _finite(self._get("inertia/cg-z-in"), 0.0))
+        self._set("external_reactions/hook/x", -ca * cb)
+        self._set("external_reactions/hook/y", -sb)
+        self._set("external_reactions/hook/z", -sa * cb)
+        self._set("external_reactions/hook/magnitude", drag_lbs)
+
     def _apply_controls(self, c: ControlInputs, dt: float = 0.0) -> None:
         p = self._profile
         nz_raw = _finite(self._get("accelerations/Nz", 1.0), 1.0)
@@ -936,10 +995,7 @@ class FlightModel:
                 if not self._on_runway_surface(x, y):
                     brake_cmd = _clamp(brake_cmd + DIRT_EXTRA_BRAKE, 0.0, 1.0)
             self._set_brakes(brake_cmd)
-            sb = _clamp(al_out.speedbrake, 0.0, 1.0)
-            if p.speedbrake_binary:
-                sb = 1.0 if sb >= 0.5 else 0.0
-            self._set("fcs/speedbrake-cmd-norm", sb)
+            self._set_speedbrake(al_out.speedbrake, al_out.gear_down, dt)
             self._set("gear/gear-cmd-norm", 1.0 if al_out.gear_down else 0.0)
             self._set("fcs/pitch-trim-cmd-norm", self._native_pitch_trim)
             return
@@ -985,10 +1041,7 @@ class FlightModel:
             if not self._on_runway_surface(x, y):
                 brake_cmd = _clamp(brakes + DIRT_EXTRA_BRAKE, 0.0, 1.0)
         self._set_brakes(brake_cmd)
-        sb = _clamp(c.speedbrake, 0.0, 1.0)
-        if p.speedbrake_binary:
-            sb = 1.0 if sb >= 0.5 else 0.0
-        self._set("fcs/speedbrake-cmd-norm", sb)
+        self._set_speedbrake(c.speedbrake, c.gear_down, dt)
         self._set("gear/gear-cmd-norm", 1.0 if c.gear_down else 0.0)
     def _update_terrain(self) -> None:
         f = self._fdm
@@ -1178,7 +1231,10 @@ class FlightModel:
             rudder=_clamp(-g("fcs/rudder-pos-norm"), -1.0, 1.0),
             lef=lef,
             nozzle_pitch=nozzle,
-            speedbrake=_clamp(g("fcs/speedbrake-pos-norm"), 0.0, 1.0),
+            speedbrake=_clamp(
+                self._sb_pos if p.speedbrake_drag_cd is not None else g("fcs/speedbrake-pos-norm"),
+                0.0, 1.0,
+            ),
             gear_pos=_clamp(g("gear/gear-pos-norm", 1.0), 0.0, 1.0),
             gear_compression_m=gear_compression,
             gear_loaded=gear_loaded,

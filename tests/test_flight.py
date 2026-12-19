@@ -505,3 +505,44 @@ def test_g_limiter_roll_taps_during_high_g_pull_do_not_buzz_stabilators():
     assert not s.crashed
     assert max(stabs) - min(stabs) < 8.0, (min(stabs), max(stabs))
     assert max(gs) < 10.0, max(gs)
+
+
+@pytest.mark.parametrize("kts,ab,min_decel", [
+    (300.0, False, 15.0),
+    (400.0, False, 30.0),
+    (585.0, True, 45.0),
+])
+def test_speedbrake_slows_without_dropping_nose(kts, ab, min_decel):
+    def run_profile(use_sb: bool):
+        m = _make()
+        m.reset(*ORIGIN, 3000.0, 90.0, kts, False)
+        ctl = ControlInputs(throttle=1.0 if ab else m.trim_throttle, afterburner=ab, gear_down=False)
+        if ab:
+            ctl.pitch = 0.45
+            _run(m, 2.0, ctl)
+            ctl.pitch = 0.0
+        pre = _run(m, 4.0, ctl)
+        ctl.speedbrake = 1.0 if use_sb else 0.0
+        ext1 = _run(m, 1.0, ctl)
+        ext8 = _run(m, 7.0, ctl)
+        ctl.speedbrake = 0.0
+        ret2 = _run(m, 2.0, ctl)
+        return pre, ext1, ext8, ret2, m
+
+    pre, ext1, ext8, ret2, m = run_profile(True)
+    _, _, ref8, _, _ = run_profile(False)
+    assert m.model_source == "jsbsim-default"
+    assert m._get("fcs/speedbrake-cmd-norm") == 0.0
+    assert abs(ext1.pitch_deg - pre.pitch_deg) < 1.0
+    assert abs(ext8.pitch_deg - pre.pitch_deg) < 1.0
+    assert abs(ext1.aoa_deg - pre.aoa_deg) < 1.0
+    assert abs(ret2.pitch_deg - ext8.pitch_deg) < 1.0
+    assert ref8.ias_kts - ext8.ias_kts > min_decel
+
+
+def test_speedbrake_gear_down_caps_at_43_deg():
+    m = _make()
+    m.reset(*ORIGIN, 3000.0, 90.0, 220.0, False)
+    s = _run(m, 3.0, ControlInputs(throttle=m.trim_throttle, gear_down=True, speedbrake=1.0))
+    assert s.speedbrake == pytest.approx(43.0 / 60.0, abs=0.02)
+
