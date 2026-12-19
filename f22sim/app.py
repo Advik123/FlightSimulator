@@ -142,6 +142,9 @@ class SimApp(ShowBase):
         )
 
         self.aircraft = load_aircraft(self, cfg["model"]["glb_path"])
+        proc_gear = bool(cfg["model"].get("procedural_gear", True))
+        # The procedural overlay sits at its own fixed contacts; without it the drawn gear is the model's own.
+        self.drawn_gear_contacts = None if proc_gear else self.aircraft.get_python_tag("report").gear_contacts
         exposure = fnum(cfg.get("graphics", {}) or {}, "aircraft_exposure", 2.6, 0.5, 8.0)
         self.aircraft.set_color_scale(exposure, exposure, exposure, 1.0)
         self._build_contact_shadow()
@@ -162,7 +165,6 @@ class SimApp(ShowBase):
 
         anim_cls = _optional_import("f22sim.animation", "SurfaceAnimator", "Surface animation")
         glb = self.aircraft.get_python_tag("report").glb_path
-        proc_gear = bool(cfg["model"].get("procedural_gear", True))
         self.animator = _build(
             "SurfaceAnimator",
             (lambda: anim_cls(self.aircraft, glb, procedural_gear=proc_gear)) if anim_cls else None,
@@ -228,7 +230,9 @@ class SimApp(ShowBase):
     def _drawn_strut_compression(self) -> tuple[float, float, float]:
         if self.state.crashed:
             return (0.0, 0.0, 0.0)
-        return drawn_strut_compression_m(self.state, getattr(self.flight, "gear_geometry", None))
+        return drawn_strut_compression_m(
+            self.state, getattr(self.flight, "gear_geometry", None), self.drawn_gear_contacts,
+        )
 
     def _pose_aircraft(self) -> None:
         s = self.state

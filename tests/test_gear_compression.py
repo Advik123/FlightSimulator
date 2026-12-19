@@ -21,8 +21,8 @@ from f22sim.types import ControlInputs
 TARGET_KTS = {target}
 cfg = load_config('config.toml')
 cfg['start']['on_runway'] = True
-cfg['model']['glb_path'] = os.path.abspath('F-22 Model/F22_Raptor_v3.glb')
-cfg['model']['procedural_gear'] = True   # the drawn-gear overlay is tuned to v3
+cfg['model']['glb_path'] = os.path.abspath('F-22 Model/{glb}')
+cfg['model']['procedural_gear'] = {proc}
 ground = cfg['terrain']['flat_elevation_m']
 app = SimApp(cfg, offscreen=True)
 live = {{'c': ControlInputs()}}
@@ -57,6 +57,8 @@ def doors_low():
     low = 9.0
     for n in ('GearDoor_Nose_L', 'GearDoor_Nose_R'):
         node = app.aircraft.find('**/' + n)
+        if node.is_empty():
+            continue
         worst['hidden'] += int(node.is_hidden())
         low = min(low, node.get_tight_bounds(app.render)[0].z - ground)
     return low
@@ -79,10 +81,10 @@ def run(seconds, controls, track=False):
             worst['pitch'] = min(worst['pitch'], app.state.pitch_deg)
             worst['doors'] = min(worst['doors'], doors)
             worst['skin'] = min(worst['skin'], skin)
-            worst['nose'] = min(worst['nose'], glb[0], proc[0])
+            worst['nose'] = min([worst['nose'], glb[0]] + proc[:1])
 
 
-out = {{'rest': wheels()}}
+out = {{'rest': wheels(), 'rest_comp': list(app.animator.strut_compression_m)}}
 burner = ControlInputs(throttle=1.0, afterburner=True)
 while app.state.ias_kts < TARGET_KTS:
     run(1.0, burner)
@@ -103,19 +105,29 @@ print('RESULT' + json.dumps(out))
 """
 
 
-def _run_brake(target_kts, push=False):
-    proc = subprocess.run(
-        [sys.executable, "-c", BRAKE_SCENARIO.format(target=target_kts, push=push)],
+V3_GLB, V3_PROC = "F22_Raptor_v3.glb", True    # v3 with the procedural overlay tuned to its gear
+GAME_GLB, GAME_PROC = "F22Raptor_game.glb", False  # default game model, its own glTF gear only
+
+
+def _run_brake(target_kts, push=False, glb=V3_GLB, proc=V3_PROC):
+    proc_run = subprocess.run(
+        [sys.executable, "-c", BRAKE_SCENARIO.format(target=target_kts, push=push, glb=glb, proc=proc)],
         cwd=ROOT, capture_output=True, text=True, timeout=300,
     )
-    line = next((ln for ln in proc.stdout.splitlines() if ln.startswith("RESULT")), None)
-    assert line, proc.stdout[-800:] + proc.stderr[-1500:]
+    line = next((ln for ln in proc_run.stdout.splitlines() if ln.startswith("RESULT")), None)
+    assert line, proc_run.stdout[-800:] + proc_run.stderr[-1500:]
     return json.loads(line[len("RESULT"):])
 
 
-@pytest.fixture(scope="module", params=[150.0, 320.0], ids=["moderate_150kt", "hard_320kt"])
+@pytest.fixture(
+    scope="module",
+    params=[(150.0, V3_GLB, V3_PROC), (320.0, V3_GLB, V3_PROC),
+            (150.0, GAME_GLB, GAME_PROC), (320.0, GAME_GLB, GAME_PROC)],
+    ids=["v3_moderate_150kt", "v3_hard_320kt", "game_moderate_150kt", "game_hard_320kt"],
+)
 def brake_run(request):
-    return _run_brake(request.param)
+    kts, glb, proc = request.param
+    return _run_brake(kts, glb=glb, proc=proc)
 
 
 def test_braking_nose_down_keeps_drawn_nose_and_wheels_on_terrain(brake_run):
@@ -129,24 +141,25 @@ def test_braking_nose_down_keeps_drawn_nose_and_wheels_on_terrain(brake_run):
         assert abs(z) < 0.05, r
 
 
-def test_full_nose_down_stick_at_400kt_keeps_nose_wheel_doors_and_skin_on_terrain():
-    r = _run_brake(400.0, push=True)
+@pytest.mark.parametrize("glb, proc", [(V3_GLB, V3_PROC), (GAME_GLB, GAME_PROC)], ids=["v3", "game"])
+def test_full_nose_down_stick_at_400kt_keeps_nose_wheel_doors_and_skin_on_terrain(glb, proc):
+    r = _run_brake(400.0, push=True, glb=glb, proc=proc)
     w = r["worst"]
     assert r["braking_on_ground"] and w["pitch"] < -3.0       # really pitched nose-down on the ground
     assert w["hidden"] == 0, w                                 # nose wheel, doors and struts drawn throughout
-    assert w["nose"] > -0.05, w                                # glTF and procedural nose wheel
+    assert w["nose"] > -0.05, w                                # glTF nose wheel (and procedural when drawn)
     assert w["doors"] > 0.1, w                                 # nose gear doors stay clear of the ground
     assert w["skin"] > -0.05, w                                # fuselage skin
     assert w["high"] < 0.05, w                                 # no wheel hovering
     assert w["low"] > -0.05, w
-    assert r["braking_comp"][0] > 0.4                          # nose strut visibly squatted
+    assert r["braking_comp"][0] - r["rest_comp"][0] > 0.4      # nose strut visibly squatted vs its rest pose
     assert w["pitch"] > -6.5, w                                # nose strut stroke limit holds the pitch
     assert r["braking_root_z"] == pytest.approx(r["braking_cg_z"] - r["cg_height"] * 0.99, abs=0.03)
 
 
 def test_braking_compresses_nose_strut_and_does_not_lift_the_aircraft(brake_run):
     r = brake_run
-    nose, left, right = r["braking_comp"]
+    nose, left, right = (b - a for b, a in zip(r["braking_comp"], r["rest_comp"]))
     assert nose > 0.3 and left < 0.1 and right < 0.1
     assert r["braking_phys_comp"][0] > 0.15            # compression comes from the physics strut
     # root stays tied to the physics CG; no ground-clearance lift
