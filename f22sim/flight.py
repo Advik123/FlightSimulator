@@ -143,8 +143,6 @@ FLIGHT_TUNING_DEFAULTS: dict[str, float] = {
     "slow_ias_boost_factor": 1.12,
     "pitch_trim_gain": 0.55,
     "max_commanded_g": 9.0,
-    "transonic_pitch_ref_mach": 1.0,
-    "transonic_pitch_exponent": 3.0,
     "high_speed_pitch_ref_kts": 640.0,
     "g_limit_soft_g": 8.7,
     "max_pitch_up_aoa_deg": 22.0,
@@ -784,9 +782,6 @@ class FlightModel:
         scale = self._ias_authority_scale(ias_kts, "pitch")
         if ias_kts > t_hs["high_speed_pitch_ref_kts"]:
             scale *= (t_hs["high_speed_pitch_ref_kts"] / ias_kts) ** 3
-        mach = _finite(self._get("velocities/mach", 0.0), 0.0)
-        if mach > t_hs["transonic_pitch_ref_mach"]:
-            scale *= (t_hs["transonic_pitch_ref_mach"] / mach) ** t_hs["transonic_pitch_exponent"]
         p *= scale
         if p <= 0.0:
             return p

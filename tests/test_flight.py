@@ -456,7 +456,7 @@ def test_g_limiter_holds_full_stick_pull_near_9g_without_crash():
 
 def test_sustained_over_9_5_g_crashes_as_over_g():
     cfg = {"flight": {"rate_hz": 120, "g_limit_soft_g": 40.0, "max_commanded_g": 45.0,
-                      "high_speed_pitch_ref_kts": 5000.0, "transonic_pitch_ref_mach": 50.0}}
+                      "high_speed_pitch_ref_kts": 5000.0}}
     model, s, peak = _pull_at_speed(cfg, 700.0)
     assert peak > 9.5
     assert s.crashed and model.crash_reason == "over_g"
