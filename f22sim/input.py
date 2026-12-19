@@ -8,7 +8,7 @@ Q/E             yaw left/right
 [ / ] or Home/End  pitch trim down / up (a 1-G bias while autotrim is on)
 T               1-G autotrim toggle
 Y               roll (bank) hold toggle
-L               auto-land toggle (align to configured runway centreline)
+L               auto-land toggle (virtual runway along current heading)
 Shift / +       throttle up (held, ramps)
 Ctrl / -        throttle down (held, ramps)
 Tab             afterburner toggle
@@ -210,7 +210,7 @@ class InputManager:
         self._rollhold = not self._rollhold
 
     def toggle_autoland(self) -> None:
-        """Toggle auto-land toward the configured runway centreline."""
+        """Toggle virtual-runway auto-land along current heading."""
         if self._autoland:
             self._autoland = False
             self._afterburner = False
