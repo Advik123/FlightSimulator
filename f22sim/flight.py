@@ -144,7 +144,13 @@ FLIGHT_TUNING_DEFAULTS: dict[str, float] = {
     "pitch_trim_gain": 0.55,
     "max_commanded_g": 9.0,
     "high_speed_pitch_ref_kts": 640.0,
-    "g_limit_soft_g": 8.7,
+    "g_limit_soft_g": 8.85,
+    "g_filter_tau_s": 0.08,
+    "g_reg_ki": 0.5,
+    "g_reg_kp": 0.4,
+    "g_backstop_offset_g": 0.2,
+    "g_reg_recover_per_s": 3.0,
+    "g_backstop_span_g": 0.6,
     "max_pitch_up_aoa_deg": 22.0,
     "aoa_limit_soft_deg": 16.0,
     "high_pitch_attitude_soft_deg": 55.0,
@@ -195,6 +201,8 @@ class FlightModel:
         self._last_terrain_m = 0.0
         self._clamped = False
         self._over_g_s = 0.0
+        self._g_filt = 1.0
+        self._g_reg = 1.0
         self._ground_offset_m = 0.0
         self._last_state = AircraftState()
         self._last_reset: Optional[tuple] = None
@@ -442,6 +450,8 @@ class FlightModel:
         self._crash_details = ""
         self._clamped = False
         self._over_g_s = 0.0
+        self._g_filt = 1.0
+        self._g_reg = 1.0
         self._was_airborne = not on_ground
         self._last_reset = (lat, lon, alt_msl_m, heading_deg, speed_kts, on_ground)
         x, y = self._frame.to_local(lat, lon)
@@ -786,10 +796,12 @@ class FlightModel:
         if p <= 0.0:
             return p
         t = self._tune
-        g = _finite(self._get("accelerations/Nz", 1.0), 1.0)
-        if g > t["g_limit_soft_g"]:
-            span = max(0.5, t["max_commanded_g"] - t["g_limit_soft_g"])
-            p *= _clamp((t["max_commanded_g"] - g) / span, 0.0, 1.0)
+        over = max(0.0, self._g_filt - t["g_limit_soft_g"])
+        p = min(p, _clamp(self._g_reg - t["g_reg_kp"] * over, 0.0, 1.0) * scale)
+        bs = t["max_commanded_g"] + t["g_backstop_offset_g"]
+        if self._g_filt > bs:
+            x = _clamp((self._g_filt - bs) / max(0.1, t["g_backstop_span_g"]), 0.0, 1.0)
+            p *= 1.0 - x * x
         aoa = self._get("aero/alpha-deg")
         if abs(wrap_angle_deg(aoa)) > 45.0:
             return _clamp(p * 0.15, -1.0, 1.0)
@@ -855,6 +867,19 @@ class FlightModel:
 
     def _apply_controls(self, c: ControlInputs, dt: float = 0.0) -> None:
         p = self._profile
+        nz_raw = _finite(self._get("accelerations/Nz", 1.0), 1.0)
+        tau = max(0.0, self._tune["g_filter_tau_s"])
+        if dt > 0.0 and tau > 0.0:
+            self._g_filt += (nz_raw - self._g_filt) * (1.0 - math.exp(-dt / tau))
+        elif tau <= 0.0:
+            self._g_filt = nz_raw
+        if dt > 0.0:
+            tr = self._tune
+            if c.pitch > 0.05 and not self._autoland.engaged:
+                self._g_reg -= tr["g_reg_ki"] * (self._g_filt - tr["g_limit_soft_g"]) * dt
+            else:
+                self._g_reg += tr["g_reg_recover_per_s"] * dt
+            self._g_reg = _clamp(self._g_reg, 0.0, 1.0)
         ias = max(0.0, _finite(self._get("velocities/vc-kts"), self._last_state.ias_kts))
         state = self._last_state
         vs_mps = state.vs_mps
