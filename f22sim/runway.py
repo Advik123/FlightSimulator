@@ -40,11 +40,15 @@ def intercept_track_deg(runway_heading_deg: float, across_m: float, downrange_m:
     return (runway_heading_deg - correction) % 360.0
 
 
-def capture_point_m(heading_deg: float, length_m: float, beyond_threshold_m: float = 2800.0) -> tuple[float, float]:
-    """World (east, north) of a point on the extended centreline beyond the approach end (22L side)."""
-    aim_along = 0.5 * length_m + beyond_threshold_m
+def centerline_point_m(along_m: float, heading_deg: float) -> tuple[float, float]:
     th = math.radians(heading_deg)
-    return aim_along * math.sin(th), aim_along * math.cos(th)
+    return along_m * math.sin(th), along_m * math.cos(th)
+
+
+def capture_point_m(heading_deg: float, length_m: float, beyond_approach_end_m: float = 3500.0) -> tuple[float, float]:
+    """Point on extended centreline beyond the approach (22L) end."""
+    aim_along = 0.5 * length_m + beyond_approach_end_m
+    return centerline_point_m(aim_along, heading_deg)
 
 
 def bearing_to_m(x_from: float, y_from: float, x_to: float, y_to: float) -> float:
@@ -52,8 +56,12 @@ def bearing_to_m(x_from: float, y_from: float, x_to: float, y_to: float) -> floa
     return (math.degrees(math.atan2(x_to - x_from, y_to - y_from)) + 360.0) % 360.0
 
 
+def wrap_heading_err(heading_deg: float, target_deg: float) -> float:
+    return (target_deg - heading_deg + 180.0) % 360.0 - 180.0
+
+
 def clamp_heading_near(heading_deg: float, reference_deg: float, max_delta_deg: float) -> float:
-    err = ((heading_deg - reference_deg + 180.0) % 360.0) - 180.0
+    err = wrap_heading_err(heading_deg, reference_deg)
     err = max(-max_delta_deg, min(max_delta_deg, err))
     return (reference_deg + err) % 360.0
 
@@ -66,7 +74,7 @@ def approach_track_deg(
     across_m: float,
     downrange_m: float,
 ) -> float:
-    """Centreline intercept; tighten lead distance when far off the centreline."""
+    """Centreline intercept for final approach."""
     cross = abs(across_m)
     lead = max(downrange_m, 250.0)
     if cross > 120.0:
@@ -76,8 +84,36 @@ def approach_track_deg(
     return clamp_heading_near(hdg, runway_heading_deg, limit)
 
 
-def _clamp01(v: float) -> float:
-    return max(0.0, min(1.0, v))
+def vector_track_deg(
+    x_m: float,
+    y_m: float,
+    runway_heading_deg: float,
+    length_m: float,
+    across_m: float,
+    downrange_m: float,
+    heading_deg: float,
+) -> float:
+    """Heading to maneuver toward the extended centreline before glideslope capture."""
+    hdg = runway_heading_deg
+    half = 0.5 * length_m
+    along, _ = offsets_m(x_m, y_m, hdg)
+    cross = abs(across_m)
+    tx, ty = capture_point_m(hdg, length_m)
+    dist_cap = math.hypot(tx - x_m, ty - y_m)
+    on_axis = -half - 250.0 <= along <= half + 3800.0
+    if on_axis and cross < 95.0:
+        return (hdg + 180.0) % 360.0
+    if on_axis and cross < 320.0:
+        return approach_track_deg(x_m, y_m, hdg, length_m, across_m, downrange_m)
+    if dist_cap < 3500.0 and cross < 400.0:
+        return approach_track_deg(x_m, y_m, hdg, length_m, across_m, downrange_m)
+    if not on_axis or cross > 400.0 or dist_cap > 6500.0:
+        return bearing_to_m(x_m, y_m, tx, ty)
+    hdg_err = abs(wrap_heading_err(heading_deg, hdg))
+    if hdg_err > 16.0:
+        brg = bearing_to_m(x_m, y_m, tx, ty)
+        return clamp_heading_near(brg, hdg, 42.0)
+    return approach_track_deg(x_m, y_m, hdg, length_m, across_m, downrange_m)
 
 
 def downrange_to_threshold_m(along_m: float, length_m: float) -> float:

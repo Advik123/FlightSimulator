@@ -809,14 +809,22 @@ class FlightModel:
             self._rollhold.reset()
         self._autoland_engaged_prev = self._autoland.engaged
         if al_out is not None:
-            pitch_cmd = self._shape_pitch_command(al_out.pitch, ias)
-            roll_cmd = self._shape_roll_command(al_out.roll, ias)
+            shape_ias = ias
+            if self._autoland.status == "VECTOR":
+                shape_ias = min(ias, 240.0)
+            pitch_cmd = self._shape_pitch_command(al_out.pitch, shape_ias)
+            roll_cmd = self._shape_roll_command(al_out.roll, min(ias, 260.0) if self._autoland.status == "VECTOR" else ias)
             yaw = _clamp(al_out.yaw, -1.0, 1.0)
             self._set("fcs/elevator-cmd-norm", -pitch_cmd)
             self._set("fcs/aileron-cmd-norm", roll_cmd)
             self._set("fcs/rudder-cmd-norm", -yaw)
             self._set("fcs/steer-cmd-norm", yaw)
-            self._set_throttle(_clamp(al_out.throttle, 0.0, 1.0) * p.mil_throttle_cmd)
+            thr = _clamp(al_out.throttle, 0.0, 1.0) * p.mil_throttle_cmd
+            if al_out.afterburner:
+                thr = min(thr * 1.2, p.afterburner_throttle_cmd)
+            else:
+                thr = min(thr, p.mil_throttle_cmd)
+            self._set_throttle(thr)
             brake_cmd = _clamp(al_out.brakes, 0.0, 1.0)
             if state.on_ground:
                 lat, lon = self._fdm["position/lat-geod-deg"], self._fdm["position/long-gc-deg"]
