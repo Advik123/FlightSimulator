@@ -51,6 +51,11 @@ fog_end_ratio = 0.8                 # 40 km: haze is opaque where the 80 km grou
 horizon_color = [0.83, 0.71, 0.56]
 zenith_color = [0.26, 0.48, 0.84]
 
+[effects]
+# Visual only: neither switch changes the flight model.
+smoke = true                  # wing-tip and tail smoke; grows with true airspeed (none below ~117 kt, full by ~430 kt)
+afterburner_glow = true       # nozzle glow, lit only with afterburner (off otherwise)
+
 [flight]
 jsbsim_model = "f16"          # "f16" (default, JSBSim official F-16 FCS) or "f22" (bundled legacy F-22)
 rate_hz = 120
