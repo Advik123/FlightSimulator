@@ -76,8 +76,37 @@ def test_roll_hold_toggle_through_controls_and_stick_authority():
         s = model.step(1 / 60, ControlInputs(**base))
     assert model.rollhold_status == "HOLD"
     drift = abs(abs(s.roll_deg) - abs(roll_at_release))
-    assert drift < 60.0
+    assert drift < 5.0, drift
     model.step(1 / 60, ControlInputs(roll_hold=False, **base))
     assert model.rollhold_status == "OFF"
     model.reset(34.9, -117.9, FIELD_M, 58.0, 0.0, True)
     assert model.rollhold_status != "OFF"
+
+
+@pytest.mark.parametrize("target_bank", [45.0, -45.0, 60.0, -60.0])
+def test_hands_off_banked_turn_holds_bank_and_altitude(target_bank):
+    """Released from a 45 or 60 deg banked turn, bank stays near release without diving."""
+    model = _make(terrain=lambda x, y: FIELD_M)
+    alt_m = 5000.0 * 0.3048
+    model.reset(34.9, -117.9, alt_m, 58.0, 500.0, False)
+    cmd = model._trim_throttle
+    base = dict(throttle=min(1.0, cmd / 0.5), afterburner=cmd > 0.5, gear_down=False)
+    for _ in range(120):
+        model.step(1 / 60, ControlInputs(**base))
+    sign = 1.0 if target_bank > 0 else -1.0
+    for _ in range(60 * 10):
+        s = model.step(1 / 60, ControlInputs(roll=sign * 0.5, **base))
+        if sign * s.roll_deg >= abs(target_bank):
+            break
+    bank_at_release = s.roll_deg
+    alt_at_release_ft = s.alt_msl_m / 0.3048
+    banks = []
+    for _ in range(60 * 35):
+        s = model.step(1 / 60, ControlInputs(**base))
+        assert not s.crashed, model.crash_reason
+        banks.append(s.roll_deg)
+    assert model.rollhold_status == "HOLD"
+    assert abs(banks[-1] - bank_at_release) < 1.5, (bank_at_release, banks[-1])
+    assert max(abs(b) for b in banks) < abs(bank_at_release) + 6.0
+    assert abs(s.alt_msl_m / 0.3048 - alt_at_release_ft) < 400.0
+    assert abs(s.vs_fpm) < 500.0

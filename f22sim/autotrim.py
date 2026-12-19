@@ -39,7 +39,7 @@ AUTOTRIM_DEFAULTS: dict[str, float] = {
     "autotrim_trim_max": 0.60,
     "autotrim_max_pitch_deg": 80.0,   # near-vertical: integrator may only reduce nose-up trim
     "autotrim_bank_comp": 1.0,        # 1 = command 1/cos(bank) G (capped) instead of a flat 1 G
-    "autotrim_bank_max_g": 2.0,       # cap of the bank-compensated command
+    "autotrim_bank_max_g": 4.0,       # cap of the bank-compensated command
     "autotrim_ground_bleed_s": 0.5,   # time constant of the on-ground decay to zero
     "autotrim_manual_g_per_trim": 1.0,  # G added to the 1 G command per unit manual trim
 }

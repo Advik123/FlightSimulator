@@ -20,13 +20,15 @@ import math
 from typing import Optional
 
 ROLLHOLD_DEFAULTS: dict[str, float] = {
-    "rollhold_gain": 1.2,             # 1/s: demanded roll rate per radian of bank error
+    "rollhold_gain": 2.5,             # 1/s: demanded roll rate per radian of bank error
+    "rollhold_ki": 1.0,               # 1/s^2: integral bank-error trim rate (rad/s per rad*s)
+    "rollhold_i_max_deg": 25.0,       # cap of the integral roll-rate bias, deg/s
     "rollhold_max_rate_deg": 30.0,    # cap of the hold / levelling roll rate, deg/s
     "rollhold_level_deg": 6.0,        # below this bank at stick release the jet levels the wings
     "rollhold_stick_deadband": 0.04,
     "rollhold_min_ias_kts": 100.0,    # inactive below this IAS (ground roll, rotation)
     "rollhold_max_pitch_deg": 80.0,   # bank is ill-defined near vertical
-    "rollhold_lead_s": 0.35,          # release prediction: bank + p * lead is captured
+    "rollhold_lead_s": 0.0,           # release prediction: bank + p * lead is captured
 }
 
 
@@ -42,6 +44,7 @@ class RollHoldInputs:
     ias_kts: float
     pitch_deg: float
     on_ground: bool
+    dt: float = 0.0
 
 
 class RollHold:
@@ -51,10 +54,12 @@ class RollHold:
             self.tune.update({k: float(v) for k, v in tune.items() if k in ROLLHOLD_DEFAULTS})
         self.enabled = bool(enabled)
         self.ref_rad: Optional[float] = None
+        self._integrator = 0.0
         self.status = "OFF"
 
     def reset(self) -> None:
         self.ref_rad = None
+        self._integrator = 0.0
         self.status = "OFF" if not self.enabled else "STBY"
 
     def update(self, u: RollHoldInputs) -> float:
@@ -64,15 +69,18 @@ class RollHold:
         if not self.enabled:
             self.status = "OFF"
             self.ref_rad = None
+            self._integrator = 0.0
             return 0.0
         if not all(math.isfinite(v) for v in values):
             return 0.0
         if u.on_ground or u.ias_kts < t["rollhold_min_ias_kts"] or abs(u.pitch_deg) > t["rollhold_max_pitch_deg"]:
             self.ref_rad = None
+            self._integrator = 0.0
             self.status = "STBY"
             return 0.0
         if abs(u.stick) > t["rollhold_stick_deadband"]:
             self.ref_rad = None
+            self._integrator = 0.0
             self.status = "STICK"
             return 0.0
 
@@ -83,7 +91,17 @@ class RollHold:
                 self.ref_rad = 0.0
             else:
                 self.ref_rad = wrap_pi(predicted)
+            self._integrator = 0.0
         err = wrap_pi(self.ref_rad - bank)
         limit = math.radians(t["rollhold_max_rate_deg"])
+        i_max = math.radians(t["rollhold_i_max_deg"])
+        raw_p = t["rollhold_gain"] * err
+        if math.isfinite(u.dt) and u.dt > 0.0:
+            step = t["rollhold_ki"] * err * u.dt
+            cand = raw_p + self._integrator
+            sat_hi = (cand >= limit or self._integrator >= i_max) and step > 0.0
+            sat_lo = (cand <= -limit or self._integrator <= -i_max) and step < 0.0
+            if not (sat_hi or sat_lo):
+                self._integrator = max(-i_max, min(i_max, self._integrator + step))
         self.status = "LVL" if self.ref_rad == 0.0 else "HOLD"
-        return max(-limit, min(limit, t["rollhold_gain"] * err))
+        return max(-limit, min(limit, raw_p + self._integrator))

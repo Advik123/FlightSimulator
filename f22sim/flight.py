@@ -831,7 +831,19 @@ class FlightModel:
         alpha = math.radians(_clamp(wrap_angle_deg(self._get("aero/alpha-deg")), -60.0, 60.0))
         n_accel = nz * math.cos(alpha) + nx * math.sin(alpha)
         gamma = _finite(self._get("flight-path/gamma-rad"), 0.0)
-        bank = abs(wrap_angle_deg(self._get("attitude/phi-deg")))
+        phi_deg = wrap_angle_deg(self._get("attitude/phi-deg"))
+        bank = abs(phi_deg)
+        if bank < 90.0:
+            # Sideforce in uncoordinated banked turns adds earth-vertical lift
+            # (-Ny * sin(phi) * cos(theta)). Fold it into n_accel scaled by the
+            # effective cos(bank) to match autotrim's capped 1/cos(bank) command.
+            ny = _finite(self._get("accelerations/Ny", 0.0), 0.0)
+            phi = math.radians(phi_deg)
+            theta = math.radians(wrap_angle_deg(self._get("attitude/theta-deg")))
+            cap = max(1.0, self._autotrim.tune["autotrim_bank_max_g"])
+            cos_eff = max(math.cos(phi), 1.0 / cap)
+            fade = _clamp((90.0 - bank) / 10.0, 0.0, 1.0)
+            n_accel += -ny * math.sin(phi) * math.cos(theta) / cos_eff * fade
         if self._prev_gamma is not None and dt > 0.0 and bank < N_BIAS_MAX_BANK_DEG:
             # The kinematic value only sees the vertical-plane load, so it is a valid
             # reference only in near-level flight; in a bank the estimate is held.
@@ -957,6 +969,7 @@ class FlightModel:
             ias_kts=ias,
             pitch_deg=_finite(wrap_angle_deg(self._get("attitude/theta-deg"))),
             on_ground=self._last_state.on_ground,
+            dt=dt,
         ))
         roll_cmd = _clamp(roll_cmd + hold_rate * ROLL_RATE_NORM_PER_RAD_S, -1.0, 1.0)
         self._set("fcs/elevator-cmd-norm", -pitch_cmd)
