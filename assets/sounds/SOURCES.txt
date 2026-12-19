@@ -1,0 +1,45 @@
+Engine audio sources for the F-22 Raptor Flight Simulator.
+
+Original downloads (Freesound; login required for the original files):
+
+1. Idle F-22 Jet Plane
+   URL: https://freesound.org/people/qubodup/sounds/187734/
+   File: 187734__qubodup__idle-f-22-jet-plane.flac
+   Author: qubodup
+   License shown on the page: Creative Commons 0
+   The page also notes the clip was extracted from a U.S. Government video and is treated as public domain / CC0.
+
+2. Jet Turbine Noise
+   URL: https://freesound.org/s/205581
+   File: 205581__qubodup__jet-turbine-noise.flac
+   Author: qubodup
+   License shown on the page: Creative Commons 0
+   The page also notes the clip was extracted from a U.S. Government video and is treated as public domain / CC0.
+
+3. F-15 Launch
+   URL: https://freesound.org/people/qubodup/sounds/187708/
+   File: 187708__qubodup__f-15-launch.flac
+   Author: qubodup
+   License shown on the page: Creative Commons 0
+   Inspected and not looped: the takeoff/flyby level rises and then falls away.
+
+4. Afterburner sound
+   URL: https://freesound.org/people/StoneyJ/sounds/104883/
+   File: 104883__stoneyj__afterburner-sound.wav
+   Author: StoneyJ
+   License shown on the page: Creative Commons 0
+   Original recording is an F-4 from taxi through run-up to full afterburner.
+
+5. Sonic Boom
+   URL: https://freesound.org/people/qubodup/sounds/182050/
+   File: 182050__qubodup__sonic-boom.flac
+   Author: qubodup
+   License shown on the page: Creative Commons 0
+   The page also notes the clip was extracted from a U.S. Government video and is treated as public domain / CC0.
+
+Playback cuts derived from those originals (Panda3D can load the FLACs; WAV loops are used so the seams can be crossfaded):
+
+- idle_loop.wav — idle clip 1.0 s to 18.5 s, 0.30 s loop crossfade. The full idle recording is already steady.
+- military_loop.wav — turbine clip 20.0 s to 44.0 s, 0.35 s loop crossfade. That span is a steady engine-test bed; the later fly-up/down is unused.
+- afterburner_loop.wav — afterburner clip 23.75 s to 28.60 s, 0.20 s loop crossfade. This is the loud, low-frequency afterburner section after taxi and run-up.
+- sonic_boom.wav — boom clip from 0.62 s through the natural decay, played once and not looped. The quiet lead-in before the bang is trimmed, the clip is driven louder with a soft clip, and the last 2.0 s fade to silence.

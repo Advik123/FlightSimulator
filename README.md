@@ -41,6 +41,7 @@ The flying location is **Edwards AFB, CA** (runway 04R/22L). The ground is curre
 - **Flat placeholder terrain** at 702 m MSL (Edwards runway 04R elevation) with a flush procedurally textured runway strip, desert ground, gradient sky, sun, and distance haze.
 - **Input devices**: keyboard, joystick/gamepad (detected automatically), and optional mouse flight.
 - **Crash detection**: the jet crashes when its center of gravity goes below the ground surface.
+- **Engine audio**: idle, military-thrust, and afterburner loops follow throttle and afterburner; a sonic boom plays once when Mach crosses 1, with a screen ripple and camera shake. Windowed runs play sound; tests and offscreen runs keep audio off.
 - **Headless test suite** (`pytest`) plus scripted smoke and benchmark modes.
 
 ## Requirements
@@ -313,7 +314,7 @@ The F-16 and F-22 JSBSim model headers state that the models were created from p
 
 - **Terrain data** (`data/nellis_dem.tif`): kept for the future terrain rework and not currently read by the sim.
 - **Ground texture, sky, and cockpit graphics**: generated procedurally in code.
-- No third-party fonts or audio are bundled. The game model embeds its textures (see [Third-Party 3D Model](#third-party-3d-model-f-22-game-model)).
+- **Engine sounds** in `assets/sounds/`: Freesound clips by qubodup and StoneyJ, all marked Creative Commons 0 on their pages. Source URLs, licenses, and the loop cuts are listed in [`assets/sounds/SOURCES.txt`](assets/sounds/SOURCES.txt). The game model embeds its textures (see [Third-Party 3D Model](#third-party-3d-model-f-22-game-model)).
 
 ### Python Libraries
 

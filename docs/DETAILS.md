@@ -99,6 +99,7 @@ adds a correction node if the glb differs.
 
 - Startup logs `Subsystems loaded: {...}` showing which implementations are active
   (real modules vs `f22sim/fallbacks.py`).
+- Windowed `main.py` plays engine audio from `assets/sounds/`. Offscreen runs and the test suite set `audio-library-name null`.
 - `main.py --smoke`: offscreen scripted checks (runway sit/takeoff/climb/gear retract,
   airborne trim hold, camera cycle, HUD update) and writes `screenshots_integration_*.png`.
   This uses Windows-only memory calls for its benchmark numbers.

@@ -60,10 +60,10 @@ class SimApp(ShowBase):
         loadPrcFileData("", f"win-size {int(gfx['width'])} {int(gfx['height'])}")
         loadPrcFileData("", f"fullscreen {'true' if gfx['fullscreen'] else 'false'}")
         loadPrcFileData("", "window-title F-22 Raptor Flight Simulator")
-        loadPrcFileData("", "audio-library-name null")
         loadPrcFileData("", "sync-video true")
         if offscreen:
             loadPrcFileData("", "window-type offscreen")
+            loadPrcFileData("", "audio-library-name null")
         super().__init__()
         self.disableMouse()
 
@@ -180,6 +180,21 @@ class SimApp(ShowBase):
             None,
         )
 
+        audio_cls = _optional_import("f22sim.audio", "EngineAudio", "Engine audio")
+        self.audio = _build(
+            "EngineAudio",
+            (lambda: audio_cls(self.loader)) if audio_cls else None,
+            None,
+        )
+        self._boom_seen = 0 if self.audio is None else int(getattr(self.audio, "boom_play_count", 0))
+
+        boomfx_cls = _optional_import("f22sim.boomfx", "BoomFx", "Sonic boom effects")
+        self.boomfx = _build(
+            "BoomFx",
+            (lambda: boomfx_cls(self, self.aircraft)) if boomfx_cls else None,
+            None,
+        )
+
     def implementations(self) -> dict[str, str]:
         """Loaded subsystem classes, to tell real modules from fallbacks."""
         def name(obj: Any) -> str:
@@ -221,6 +236,14 @@ class SimApp(ShowBase):
             self.animator.reset()
         if self.effects is not None:
             self.effects.reset()
+        if getattr(self, "audio", None) is not None:
+            self.audio.reset(
+                throttle_pos=float(getattr(self.state, "throttle_pos", 0.0) or 0.0),
+                mach=float(getattr(self.state, "mach", 0.0) or 0.0),
+            )
+            self._boom_seen = int(getattr(self.audio, "boom_play_count", 0))
+        if getattr(self, "boomfx", None) is not None:
+            self.boomfx.reset()
         camera_reset = getattr(self.camera_rig, "reset", None)
         if camera_reset is not None:
             camera_reset(self.start_view)
@@ -295,6 +318,26 @@ class SimApp(ShowBase):
         if self.effects is not None:
             self.effects.update(dt, self.state.tas_mps, controls.afterburner,
                                 self.camera.get_pos(self.render), paused=self.paused)
+        if getattr(self, "audio", None) is not None:
+            self.audio.update(
+                dt,
+                float(getattr(self.state, "throttle_pos", 0.0) or 0.0),
+                float(getattr(self.state, "mach", 0.0) or 0.0),
+                bool(controls.afterburner),
+                paused=self.paused,
+                crashed=self.crashed,
+            )
+            boom_count = int(getattr(self.audio, "boom_play_count", 0))
+            if boom_count > getattr(self, "_boom_seen", 0) and getattr(self, "boomfx", None) is not None:
+                self.boomfx.trigger()
+            self._boom_seen = boom_count
+        if getattr(self, "boomfx", None) is not None:
+            self.boomfx.update(
+                dt,
+                self.camera_rig.mode,
+                paused=self.paused,
+                crashed=self.crashed,
+            )
         self._sync_cockpit()
         self._update_contact_shadow()
         self.terrain.update(Point3(self.camera.get_pos(self.render)))
