@@ -26,6 +26,7 @@ import numpy as np
 from f22sim.attitude import wrap_angle_deg
 from f22sim.rollhold import ROLLHOLD_DEFAULTS, RollHold, RollHoldInputs
 from f22sim.autoland import AutoLand, AutoLandInputs
+from f22sim.runway import load_runway_config, on_surface as on_runway_surface
 from f22sim.autotrim import AUTOTRIM_DEFAULTS, AutotrimInputs, PitchAutotrim
 from f22sim.types import AircraftState, ControlInputs, GearGeometry
 
@@ -189,7 +190,7 @@ class FlightModel:
         self._crash_reason = ""
         self._crash_details = ""
         self._was_airborne = False
-        self._runway = self._load_runway_config(config)
+        self._runway = load_runway_config(config)
         self._tune = dict(FLIGHT_TUNING_DEFAULTS)
         for key, default in FLIGHT_TUNING_DEFAULTS.items():
             if key in flight_cfg:
@@ -205,32 +206,14 @@ class FlightModel:
         rollhold_tune = {k: v for k, v in flight_cfg.items() if k in ROLLHOLD_DEFAULTS}
         self._rollhold_default = bool(flight_cfg.get("roll_hold", True))
         self._rollhold = RollHold(rollhold_tune, enabled=self._rollhold_default)
-        self._autoland = AutoLand()
+        self._autoland = AutoLand(runway=self._runway)
         self._autoland_engaged_prev = False
         self._prev_gamma: Optional[float] = None
         self._n_bias = 0.0
         self._select_model()
 
-    def _load_runway_config(self, config: dict) -> dict:
-        loc = (config or {}).get("location", {}) or {}
-        return {
-            "enabled": bool(loc.get("runway", True)),
-            "heading_deg": float(loc.get("runway_heading_deg", 58.0)),
-            "length_m": float(loc.get("runway_length_m", 3000.0)),
-            "width_m": float(loc.get("runway_width_m", 60.0)),
-        }
-
     def _on_runway_surface(self, x_m: float, y_m: float) -> bool:
-        rw = self._runway
-        if not rw["enabled"]:
-            return True
-        th = math.radians(rw["heading_deg"])
-        along = x_m * math.sin(th) + y_m * math.cos(th)
-        across = x_m * math.cos(th) - y_m * math.sin(th)
-        return (
-            abs(along) <= 0.5 * rw["length_m"]
-            and abs(across) <= 0.5 * rw["width_m"]
-        )
+        return on_runway_surface(x_m, y_m, self._runway)
 
     def _weight_on_wheels(self, agl_m: float) -> bool:
         """True while the landing gear is really carrying the aircraft.
@@ -817,6 +800,8 @@ class FlightModel:
             pilot_pitch=_clamp(c.pitch, -1.0, 1.0),
             pilot_roll=_clamp(c.roll, -1.0, 1.0),
             engage=engage,
+            x_m=state.x_m,
+            y_m=state.y_m,
         ))
         if self._autoland_engaged_prev and not self._autoland.engaged:
             trim_seed = 0.0 if state.on_ground else self._get("fcs/pitch-trim-cmd-norm")

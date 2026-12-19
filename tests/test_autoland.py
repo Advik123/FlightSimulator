@@ -46,17 +46,30 @@ def test_phase_transitions():
     assert al.status == "LANDED"
 
 
-def test_latches_heading_on_engage():
-    al = AutoLand()
+def test_targets_runway_heading_on_engage():
+    al = AutoLand(runway={"enabled": True, "heading_deg": 58.0, "length_m": 5000.0, "width_m": 60.0})
+    al.update(_u(engage=True, heading_deg=127.0))
+    assert al.target_heading_deg == pytest.approx(58.0)
+
+
+def test_latches_heading_when_no_runway():
+    al = AutoLand(runway={"enabled": False})
     al.update(_u(engage=True, heading_deg=127.0))
     assert al.target_heading_deg == pytest.approx(127.0)
 
 
 def test_heading_hold_commands_roll():
-    al = AutoLand()
+    al = AutoLand(runway={"enabled": False})
     al.update(_u(engage=True, heading_deg=90.0))
     out = al.update(_u(heading_deg=70.0, roll_deg=0.0))
     assert out is not None and out.roll > 0.05
+
+
+def test_runway_intercept_commands_roll_toward_centerline():
+    al = AutoLand(runway={"enabled": True, "heading_deg": 90.0, "length_m": 3000.0, "width_m": 60.0})
+    al.update(_u(engage=True, heading_deg=90.0, x_m=0.0, y_m=0.0))
+    out = al.update(_u(heading_deg=90.0, x_m=0.0, y_m=200.0, roll_deg=0.0))
+    assert out is not None and out.roll > 0.03
 
 
 def test_stick_override_and_toggle_off_disengage():
@@ -105,3 +118,30 @@ def test_closed_loop_autoland_no_crash(agl, ias):
     limit = AUTOLAND_DEFAULTS["crash_sink_limit_fpm"] - AUTOLAND_DEFAULTS["touchdown_sink_margin_fpm"]
     assert touch_vs > -limit
     assert touch_ias < 220.0
+
+
+def test_closed_loop_autoland_reduces_cross_track_from_offset():
+    import math
+
+    from f22sim.runway import offsets_m
+
+    model = _make(terrain=lambda x, y: 702.0)
+    rw_hdg = float(model._runway["heading_deg"])
+    th = math.radians(rw_hdg)
+    start_cross = 220.0
+    along = -900.0
+    x = along * math.sin(th) + start_cross * math.cos(th)
+    y = along * math.cos(th) - start_cross * math.sin(th)
+    lat, lon = model._frame.to_latlon(x, y)
+    model.reset(lat, lon, 702.0 + 120.0, rw_hdg + 14.0, 170.0, False)
+    _, cross0 = offsets_m(model._last_state.x_m, model._last_state.y_m, rw_hdg)
+    ctl = ControlInputs(autoland=True, gear_down=True, throttle=model.trim_throttle)
+    state = model._last_state
+    for _ in range(int(90 * 60)):
+        state = model.step(1 / 60, ctl)
+        if state.on_ground or state.crashed:
+            break
+    assert not state.crashed
+    _, cross1 = offsets_m(state.x_m, state.y_m, rw_hdg)
+    assert abs(cross1) < abs(cross0)
+    assert abs(cross1) < start_cross * 0.92

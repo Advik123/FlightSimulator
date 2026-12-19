@@ -1,12 +1,15 @@
-"""Virtual-runway auto-land along the latched heading (ILS/runway target TBD).
+"""Auto-land toward the configured runway centreline and heading.
 
-Treats flat terrain straight ahead as the landing surface.  Four phases:
-APPROACH -> FLARE -> ROLLOUT -> LANDED, with ``OFF`` when disengaged.
+Four phases: APPROACH -> FLARE -> ROLLOUT -> LANDED, with ``OFF`` when disengaged.
+With a runway strip in config, lateral guidance intercepts the centreline; without one
+it falls back to the latched heading at engagement.
 """
 from __future__ import annotations
 
 import dataclasses
 import math
+
+from f22sim.runway import approach_track_deg, downrange_to_threshold_m, offsets_m
 
 AUTOLAND_DEFAULTS: dict[str, float] = {
     "target_ias_kts": 155.0,
@@ -40,6 +43,7 @@ AUTOLAND_DEFAULTS: dict[str, float] = {
     "yaw_gain": 0.04,
     "stick_override": 0.35,
     "rollout_brake_start": 0.4,
+    "cross_track_yaw_gain": 0.028,   # rudder per metre off centreline on the ground
 }
 
 FPM_PER_MPS = 196.850394
@@ -78,6 +82,8 @@ class AutoLandInputs:
     pilot_pitch: float
     pilot_roll: float
     engage: bool
+    x_m: float = 0.0
+    y_m: float = 0.0
 
 
 @dataclasses.dataclass
@@ -93,15 +99,21 @@ class AutoLandOutputs:
 
 
 class AutoLand:
-    def __init__(self, tune: dict[str, float] | None = None) -> None:
+    def __init__(
+        self,
+        tune: dict[str, float] | None = None,
+        runway: dict[str, float | bool] | None = None,
+    ) -> None:
         self.tune = dict(AUTOLAND_DEFAULTS)
         if tune:
             self.tune.update({k: float(v) for k, v in tune.items() if k in AUTOLAND_DEFAULTS})
+        self._runway = runway or {"enabled": False}
         self.engaged = False
         self.status = "OFF"
         self.target_heading_deg = 0.0
         self._throttle_i = 0.25
         self._rollout_t = 0.0
+        self._runway_capture = True
 
     def reset(self) -> None:
         self.engaged = False
@@ -109,6 +121,7 @@ class AutoLand:
         self.target_heading_deg = 0.0
         self._throttle_i = 0.25
         self._rollout_t = 0.0
+        self._runway_capture = True
 
     def _pilot_override(self, u: AutoLandInputs) -> bool:
         t = self.tune
@@ -125,9 +138,13 @@ class AutoLand:
         if u.on_ground:
             return
         self.engaged = True
-        self.target_heading_deg = u.heading_deg % 360.0
+        if self._runway.get("enabled", True):
+            self.target_heading_deg = float(self._runway["heading_deg"]) % 360.0
+        else:
+            self.target_heading_deg = u.heading_deg % 360.0
         self._throttle_i = 0.35
         self._rollout_t = 0.0
+        self._runway_capture = True
         self.status = "APPROACH"
 
     def disengage(self) -> None:
@@ -143,6 +160,11 @@ class AutoLand:
                 return "LANDED"
             return "ROLLOUT"
         if u.alt_agl_m <= t["flare_agl_m"]:
+            if self._runway.get("enabled", True):
+                _, across, _, along = self._runway_track_components(u)
+                half = 0.5 * float(self._runway["length_m"])
+                if abs(across) > 45.0 or along > half * 0.9 or along < -half * 1.05:
+                    return "APPROACH"
             return "FLARE"
         return "APPROACH"
 
@@ -165,6 +187,30 @@ class AutoLand:
         flare_cap = t["flare_sink_bottom_fpm"] + frac * (t["flare_sink_top_fpm"] - t["flare_sink_bottom_fpm"])
         return min(flare_cap, hard)
 
+    def _runway_track_components(self, u: AutoLandInputs) -> tuple[float, float, float, float]:
+        if not self._runway.get("enabled", True):
+            return self.target_heading_deg, 0.0, 1.0e6, 0.0
+        hdg = float(self._runway["heading_deg"])
+        along, across = offsets_m(u.x_m, u.y_m, hdg)
+        downrange = downrange_to_threshold_m(along, float(self._runway["length_m"]))
+        if abs(across) > 25.0:
+            track = approach_track_deg(
+                u.x_m,
+                u.y_m,
+                hdg,
+                float(self._runway["length_m"]),
+                across,
+                downrange,
+            )
+        else:
+            self._runway_capture = False
+            track = hdg
+        return track, across, downrange, along
+
+    def _runway_track_deg(self, u: AutoLandInputs) -> tuple[float, float, float, float]:
+        """Desired track (deg), cross-track (m), downrange to threshold (m), along (m)."""
+        return self._runway_track_components(u)
+
     def _approach_target_ias(self, alt_agl_m: float) -> float:
         t = self.tune
         if alt_agl_m >= t["preflare_agl_m"]:
@@ -186,7 +232,12 @@ class AutoLand:
         phase = self._phase(u)
         self.status = phase
         gamma = flight_path_angle_deg(u.vs_mps, u.tas_mps)
-        hdg_err = _wrap_heading_err(u.heading_deg, self.target_heading_deg)
+        track_deg, across_m, downrange_m, along_m = self._runway_track_deg(u)
+        half_len = 0.5 * float(self._runway.get("length_m", 3000.0))
+        hdg_err = _wrap_heading_err(u.heading_deg, track_deg)
+        loc_bank = 0.0
+        if self._runway.get("enabled", True) and not u.on_ground:
+            loc_bank = -_clamp(across_m / 65.0, -1.0, 1.0) * t["max_bank_deg"] * 0.4
 
         out = AutoLandOutputs(
             pitch=0.0,
@@ -200,7 +251,11 @@ class AutoLand:
         )
 
         if phase == "APPROACH":
-            bank_tgt = _clamp(hdg_err * t["heading_gain"], -t["max_bank_deg"], t["max_bank_deg"])
+            bank_tgt = _clamp(
+                hdg_err * t["heading_gain"] + loc_bank,
+                -t["max_bank_deg"],
+                t["max_bank_deg"],
+            )
             bank_err = bank_tgt - u.roll_deg
             out.roll = _clamp(
                 t["roll_gain"] * bank_err - t["roll_rate_damp"] * u.roll_rate_dps,
@@ -226,13 +281,15 @@ class AutoLand:
             spd_brk_ias = t["speedbrake_ias_kts"]
             if u.alt_agl_m < t["preflare_agl_m"]:
                 spd_brk_ias = min(spd_brk_ias, t["preflare_ias_kts"] + 18.0)
-            out.speedbrake = 1.0 if u.ias_kts > spd_brk_ias else 0.0
+            if u.ias_kts > spd_brk_ias:
+                out.speedbrake = max(out.speedbrake, 1.0)
             if u.alt_agl_m < t["preflare_agl_m"] and u.ias_kts > ias_tgt + 5.0:
-                out.speedbrake = 1.0
-            out.yaw = _clamp(t["yaw_gain"] * hdg_err, -0.35, 0.35)
+                out.speedbrake = max(out.speedbrake, 1.0)
+            out.yaw = _clamp(t["yaw_gain"] * hdg_err + t["cross_track_yaw_gain"] * across_m, -0.45, 0.45)
 
         elif phase == "FLARE":
             flare_t = 1.0 - _clamp(u.alt_agl_m / t["flare_agl_m"], 0.0, 1.0)
+            bank_corr = loc_bank
             gamma_tgt = (
                 (1.0 - flare_t) * t["approach_gamma_deg"]
                 + flare_t * t["flare_gamma_final_deg"]
@@ -248,7 +305,11 @@ class AutoLand:
             )
             if u.alt_agl_m < t["flare_low_agl_m"]:
                 pitch_tgt = max(pitch_tgt, t["flare_pitch_min_deg"] + 2.0)
-            out.roll = _clamp(-t["roll_gain"] * u.roll_deg - t["roll_rate_damp"] * u.roll_rate_dps, -0.6, 0.6)
+            out.roll = _clamp(
+                -t["roll_gain"] * (u.roll_deg - bank_corr) - t["roll_rate_damp"] * u.roll_rate_dps,
+                -0.7,
+                0.7,
+            )
             gamma_err = gamma_tgt - gamma
             pitch_err = pitch_tgt - u.pitch_deg
             vs_err_fpm = (-sink_cap) - u.vs_fpm
@@ -277,7 +338,10 @@ class AutoLand:
             out.speedbrake = 1.0
             out.roll = _clamp(-t["roll_gain"] * u.roll_deg, -0.4, 0.4)
             out.pitch = _clamp(t["pitch_gain"] * (2.0 - u.pitch_deg), -0.15, 0.25)
-            out.yaw = _clamp(t["yaw_gain"] * 1.4 * hdg_err, -1.0, 1.0)
+            cross_yaw = t["cross_track_yaw_gain"] * across_m
+            if downrange_m < 0.0:
+                cross_yaw *= 0.5
+            out.yaw = _clamp(t["yaw_gain"] * 1.4 * hdg_err + cross_yaw, -1.0, 1.0)
             brake = t["rollout_brake_start"] + min(1.0, self._rollout_t / 8.0) * (1.0 - t["rollout_brake_start"])
             out.brakes = _clamp(brake, 0.4, 1.0)
 

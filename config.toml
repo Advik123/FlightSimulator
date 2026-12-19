@@ -5,8 +5,7 @@ name = "Edwards AFB, CA"
 # Runway 04R/22L center (OurAirports KEDW 05R/23L pavement; same as FAA 04R/22L)
 origin_lat = 34.906712
 origin_lon = -117.881189
-# The runway_* keys define a strip for ground-roll physics only (rolling friction and
-# extra braking off the strip). Nothing is drawn; the ground is a flat plane.
+# The runway_* keys define the strip for ground-roll physics and the drawn runway graphic.
 runway = true
 runway_heading_deg = 58.0    # true heading, 04R (OurAirports le_heading_degT)
 runway_length_m = 5119.0     # 16,798 ft per OurAirports runways.csv

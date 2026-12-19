@@ -51,12 +51,13 @@ With `on_runway = false` you start airborne at `alt_msl_m` (1500 m) doing `speed
 With `on_runway = true` you start at the 04R threshold position, resting on the gear at
 `[terrain] flat_elevation_m` plus the gear height, with zero rates. `R` returns to the same start.
 
-## Runway strip (physics only)
+## Runway strip
 
 The `[location]` keys `runway`, `runway_heading_deg`, `runway_length_m` and
-`runway_width_m` describe a strip used only by the flight model: the brakes get an extra
-0.12 whenever the jet is on the ground off the strip. The strip is not drawn; the ground
-is a plain flat plane. Set `runway = false` to apply no extra braking anywhere.
+`runway_width_m` describe the runway strip on the flat ground plane (drawn as a flush
+pavement card in `terrain.py`) and used by the flight model: the brakes get an extra
+0.12 whenever the jet is on the ground off the strip. Set `runway = false` to hide the
+pavement graphic and apply no extra braking anywhere.
 
 ## Terrain (flat placeholder)
 

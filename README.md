@@ -38,7 +38,7 @@ The flying location is **Edwards AFB, CA** (runway 04R/22L). The ground is curre
 - **Green HUD** with pitch ladder, flight path marker, heading tape, airspeed, altitude, vertical speed, Mach, G, AoA, throttle/afterburner, trim, autotrim and roll-hold status, and gear/brake/speedbrake/crash/pause indicators.
 - **Animated F-22 model** (`F-22 Model/F22_Raptor_v3.glb`): stabilators, ailerons, flaperons, rudders, leading-edge flaps, pitch nozzles, landing gear, and gear doors move with the flight state using hinge data stored in the model.
 - **Start on the ground or in the air**: wheels-down at the 04R threshold position, or airborne over the base. `R` resets to the configured start and restores all controls, visuals, and the camera.
-- **Flat placeholder terrain** at 702 m MSL (Edwards runway 04R elevation) with a procedurally generated desert texture, gradient sky, sun, and distance haze.
+- **Flat placeholder terrain** at 702 m MSL (Edwards runway 04R elevation) with a flush procedurally textured runway strip, desert ground, gradient sky, sun, and distance haze.
 - **Input devices**: keyboard, joystick/gamepad (detected automatically), and optional mouse flight.
 - **Crash detection**: the jet crashes when its center of gravity goes below the ground surface.
 - **Headless test suite** (`pytest`) plus scripted smoke and benchmark modes.
@@ -104,7 +104,7 @@ All keys are optional; missing keys use defaults. See [`docs/DETAILS.md`](docs/D
 
 | Section | Keys |
 |---|---|
-| `[location]` | `name`, `origin_lat`, `origin_lon`, `runway`, `runway_heading_deg`, `runway_length_m`, `runway_width_m`. The runway keys only define a strip for ground-roll physics (extra braking off the strip); nothing is drawn. |
+| `[location]` | `name`, `origin_lat`, `origin_lon`, `runway`, `runway_heading_deg`, `runway_length_m`, `runway_width_m`. These define the drawn runway pavement and the ground-roll physics strip (extra braking off the strip). |
 | `[start]` | `lat`, `lon` (default: origin), `alt_msl_m`, `heading_deg`, `speed_kts`, `on_runway` |
 | `[terrain]` | `flat_elevation_m` (default `702.0`, Edwards runway 04R) |
 | `[graphics]` | `width` (default 1600), `height` (default 900), `fullscreen`, plus optional visual keys: `contact_shadow`, `aircraft_exposure`, `sun_heading_deg`, `sun_pitch_deg`, `sun_color`, `ambient_color`, `fill_color`, `fog_color`, `fog_start_ratio`, `fog_end_ratio`, `horizon_color`, `zenith_color` |
