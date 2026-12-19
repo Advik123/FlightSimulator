@@ -460,3 +460,22 @@ def test_sustained_over_9_5_g_crashes_as_over_g():
     model, s, peak = _pull_at_speed(cfg, 700.0)
     assert peak > 9.5
     assert s.crashed and model.crash_reason == "over_g"
+
+
+def test_g_limiter_full_pull_banked_turn_has_no_pitch_buzz():
+    model = _make(terrain=lambda x, y: 0.0)
+    model.reset(*ORIGIN, 300.0, 90.0, 750.0, False)
+    ctl = ControlInputs(throttle=1.0, afterburner=True, gear_down=False)
+    _run(model, 3.0, ctl)
+    cmds, gs = [], []
+    for i in range(60 * 14):
+        s = model.step(1 / 60, ctl)
+        ctl.roll = 1.0 if s.roll_deg < 62.0 else max(-1.0, min(1.0, (70.0 - s.roll_deg) * 0.05))
+        ctl.pitch = 1.0 if s.roll_deg >= 62.0 else 0.0
+        if i >= 60 * 10:
+            cmds.append(model._get("fcs/elevator-cmd-norm"))
+            gs.append(model._get("accelerations/Nz"))
+    assert not s.crashed
+    assert max(cmds) - min(cmds) < 0.5, (min(cmds), max(cmds))
+    assert max(gs) - min(gs) < 0.8, (min(gs), max(gs))
+    assert 8.5 <= max(gs) < 9.5, max(gs)

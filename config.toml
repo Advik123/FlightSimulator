@@ -68,6 +68,7 @@ roll_authority_min = 0.65
 high_pitch_attitude_hard_deg = 78.0
 max_commanded_g = 9.0
 g_limit_soft_g = 8.7
+g_filter_tau_s = 0.1
 
 [input]
 joystick = true

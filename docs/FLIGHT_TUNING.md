@@ -64,7 +64,8 @@ Speed-dependent scaling runs in `FlightModel._apply_controls` before elevator/ai
 | `slow_ias_boost_kts` | 120 | Below this IAS, apply boost factor |
 | `slow_ias_boost_factor` | 1.12 | Extra authority for takeoff / slow flight |
 | `max_commanded_g` | 9.0 | Hard G reference for pitch-up limiting |
-| `g_limit_soft_g` | 8.7 | Start reducing nose-up command above this G |
+| `g_limit_soft_g` | 8.7 | Start easing nose-up command off above this (filtered) G |
+| `g_filter_tau_s` | 0.1 | Time constant (s) of the low-pass filter on G used by the limiter |
 | `max_pitch_up_aoa_deg` | 22 | AoA where nose-up command fades to zero |
 | `aoa_limit_soft_deg` | 16 | Start AoA limiting |
 | `high_pitch_attitude_soft_deg` | 55 | Start pitch-attitude limiting |
@@ -221,4 +222,4 @@ Pitch authority no longer falls with speed (`pitch_authority_min = 1.0`), the G 
 
 ### 9 G limit and over-G crash
 
-The nose-up limiter fades from `g_limit_soft_g` (8.7) to zero at `max_commanded_g` (9.0), and above `high_speed_pitch_ref_kts` (640 kt IAS) pitch authority falls as `(ref/IAS)^3` so full stick does not saturate the F-16 FCS at very high dynamic pressure (that was the uncontrolled shake near 10 G). Load factor above 9.5 G accumulates "over-G" time (it drains at half rate below 9.5 G); 1.5 s of it ends the flight with crash reason `over_g` (HUD: `OVER G`).
+The nose-up limiter reads a low-pass filtered G (`g_filter_tau_s`, 0.1 s) so instantaneous spikes do not chatter the stabilators, and fades with a smooth quadratic ease from `g_limit_soft_g` (8.7) to zero at `max_commanded_g` (9.0), and above `high_speed_pitch_ref_kts` (640 kt IAS) pitch authority falls as `(ref/IAS)^3` so full stick does not saturate the F-16 FCS at very high dynamic pressure (that was the uncontrolled shake near 10 G). Load factor above 9.5 G accumulates "over-G" time (it drains at half rate below 9.5 G); 1.5 s of it ends the flight with crash reason `over_g` (HUD: `OVER G`).
