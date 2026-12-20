@@ -178,6 +178,21 @@ error. The loop therefore stays off for `autotrim_release_delay_s`, fades in ove
 `A/T STICK -> HOLD -> ON`, one transition each, with a stick Schmitt trigger), and sees at most +/-0.5 G of error.
 Ki was lowered 3.0 -> 1.5 and Kq raised 0.10 -> 0.30. `tests/test_pull_release.py` covers 160 kt to Mach 1.5.
 
+## Airborne rudder (F-16 yaw FBW)
+
+JSBSim's built-in F-16 yaw channel sums pilot command, yaw-trim, and ``fcs/yaw-load-pid`` into
+``fcs/yaw-scheduler``, but both the PID and the rudder kinematic write ``fcs/rudder-pos-norm``.
+In practice the surface stays near neutral (a few degrees) while ``fcs/yaw-scheduler`` tracks the
+pedal, so heading/yaw response in the air is far weaker than the pedal command suggests.
+
+For the default ``f16`` model, ``FlightModel`` rate-limits a pilot rudder command
+(``_rudder_cmd_norm``, matching the stock 0.4 s rudder kinematic), reports that deflection on
+:class:`AircraftState` for animation, and — while airborne with the hook reaction not used for the
+speedbrake drag workaround — applies the missing rudder side-force/yaw-moment through
+``external_reactions/hook`` using the stock F-16 ``CYdr`` / ``Cndr`` trim slopes. Ground steering,
+pitch/roll command shaping, autotrim, roll-hold, and speedbrake behaviour are unchanged. With speed
+brake deployed the hook carries drag only (rudder assist pauses until the brake retracts).
+
 ## Ground steering (rudder on the ground)
 
 On the ground the rudder pedals drive the nose wheel: `_apply_controls` writes the yaw command to

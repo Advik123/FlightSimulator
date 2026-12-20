@@ -78,6 +78,10 @@ N_BIAS_LIMIT_G = 0.05    # the real accelerometer-vs-kinematic offset is a few t
 F16_SPEEDBRAKE_CD = 0.06            # pure drag ΔCD at full deflection (replaces buggy stock F-16 tables)
 F16_SPEEDBRAKE_RATE_PER_S = 1.0     # matches f16.xml 0->60 deg traverse in 1.0 s
 F16_SPEEDBRAKE_GEAR_DOWN_MAX = 43.0 / 60.0  # matches f16.xml gear-down 43 deg limit
+F16_RUDDER_MAX_RAD = 0.524          # f16.xml ±30 deg rudder travel
+F16_RUDDER_RATE_NORM_PER_S = 2.5    # matches f16.xml rudder kinematic (±1 in 0.4 s)
+F16_RUDDER_CY_PER_RAD = 0.0860      # CYdr at trim (f16.xml)
+F16_RUDDER_CN_PER_RAD = -0.045      # Cndr alpha/beta≈0 (f16.xml)
 
 DIRT_ROLLING_FRICTION_MULT = 3.5
 DIRT_EXTRA_BRAKE = 0.12
@@ -98,6 +102,7 @@ class _ModelProfile:
     lef_prop: str                    # leading-edge flap position (0..1, 1 = down)
     speedbrake_binary: bool          # True when FCS switch tests speedbrake-cmd-norm eq 1
     speedbrake_drag_cd: Optional[float] = None  # if set, bypass stock SB aero and apply pure drag
+    airborne_rudder_hook_assist: bool = False  # F-16 yaw FBW keeps rudder near neutral; use hook for aero
 
 
 _F16_PROFILE = _ModelProfile(
@@ -115,6 +120,7 @@ _F16_PROFILE = _ModelProfile(
     lef_prop="fcs/lef-control",
     speedbrake_binary=True,
     speedbrake_drag_cd=F16_SPEEDBRAKE_CD,
+    airborne_rudder_hook_assist=True,
 )
 
 _F22_PROFILE = _ModelProfile(
@@ -209,6 +215,7 @@ class FlightModel:
         self._g_filt = 1.0
         self._g_reg = 1.0
         self._sb_pos = 0.0
+        self._rudder_cmd_norm = 0.0  # slewed pilot rudder (−1..1, JSBSim rudder-cmd sign)
         self._ground_offset_m = 0.0
         self._last_state = AircraftState()
         self._last_reset: Optional[tuple] = None
@@ -459,6 +466,7 @@ class FlightModel:
         self._g_filt = 1.0
         self._g_reg = 1.0
         self._sb_pos = 0.0
+        self._rudder_cmd_norm = 0.0
         self._was_airborne = not on_ground
         self._last_reset = (lat, lon, alt_msl_m, heading_deg, speed_kts, on_ground)
         x, y = self._frame.to_local(lat, lon)
@@ -752,6 +760,14 @@ class FlightModel:
         while self._accumulator >= step_s and steps < max_steps:
             if self._profile.speedbrake_drag_cd is not None and self._sb_pos > 0.0:
                 self._apply_speedbrake_drag()
+            elif (
+                self._profile.airborne_rudder_hook_assist
+                and not self._weight_on_wheels(self._last_state.alt_agl_m)
+                and abs(self._rudder_cmd_norm) > 1e-5
+            ):
+                self._apply_f16_airborne_rudder()
+            elif self._profile.speedbrake_drag_cd is not None:
+                self._set("external_reactions/hook/magnitude", 0.0)
             self._fdm.run()
             self._accumulator -= step_s
             self._sim_time += step_s
@@ -936,6 +952,47 @@ class FlightModel:
         self._set("external_reactions/hook/z", -sa * cb)
         self._set("external_reactions/hook/magnitude", drag_lbs)
 
+    def _slew_rudder_command(self, yaw: float, dt: float) -> None:
+        """Rate-limit the pilot rudder command to match the F-16 rudder kinematic."""
+        target = 0.0 if abs(yaw) < 1e-6 else _clamp(-yaw, -1.0, 1.0)
+        if dt <= 0.0:
+            self._rudder_cmd_norm = target
+            return
+        step = F16_RUDDER_RATE_NORM_PER_S * dt
+        if self._rudder_cmd_norm < target:
+            self._rudder_cmd_norm = min(target, self._rudder_cmd_norm + step)
+        elif self._rudder_cmd_norm > target:
+            self._rudder_cmd_norm = max(target, self._rudder_cmd_norm - step)
+
+    def _apply_f16_airborne_rudder(self) -> None:
+        """Apply rudder aerodynamics the stock F-16 yaw FBW fails to surface-deflect in the air."""
+        if not self._profile.airborne_rudder_hook_assist:
+            return
+        if self._weight_on_wheels(self._last_state.alt_agl_m):
+            return
+        cmd_rad = self._rudder_cmd_norm * F16_RUDDER_MAX_RAD
+        if abs(cmd_rad) < 1e-5:
+            return
+        qbar = max(0.0, _finite(self._get("aero/qbar-psf"), 0.0))
+        sw = max(0.0, _finite(self._get("metrics/Sw-sqft"), 0.0))
+        bw = max(0.0, _finite(self._get("metrics/bw-ft"), 0.0))
+        if qbar <= 0.0 or sw <= 0.0 or bw <= 0.0:
+            return
+        side_lbs = F16_RUDDER_CY_PER_RAD * cmd_rad * qbar * sw
+        moment_ftlb = F16_RUDDER_CN_PER_RAD * cmd_rad * qbar * sw * bw
+        if abs(side_lbs) < 1e-2:
+            return
+        arm_ft = moment_ftlb / side_lbs
+        cg_x = _finite(self._get("inertia/cg-x-in"), 0.0)
+        self._set("external_reactions/hook/location-x-in", cg_x + arm_ft * 12.0)
+        self._set("external_reactions/hook/location-y-in", 0.0)
+        self._set("external_reactions/hook/location-z-in", _finite(self._get("inertia/cg-z-in"), 0.0))
+        self._set("external_reactions/hook/x", 0.0)
+        # Body +Y is positive; negate side_lbs so yaw-right pedal matches stock JSBSim rudder sign.
+        self._set("external_reactions/hook/y", -1.0 if side_lbs >= 0.0 else 1.0)
+        self._set("external_reactions/hook/z", 0.0)
+        self._set("external_reactions/hook/magnitude", abs(side_lbs))
+
     def _apply_controls(self, c: ControlInputs, dt: float = 0.0) -> None:
         p = self._profile
         nz_raw = _finite(self._get("accelerations/Nz", 1.0), 1.0)
@@ -998,6 +1055,7 @@ class FlightModel:
             self._set_speedbrake(al_out.speedbrake, al_out.gear_down, dt)
             self._set("gear/gear-cmd-norm", 1.0 if al_out.gear_down else 0.0)
             self._set("fcs/pitch-trim-cmd-norm", self._native_pitch_trim)
+            self._slew_rudder_command(yaw, dt)
             return
 
         throttle = _clamp(c.throttle, 0.0, 1.0)
@@ -1046,6 +1104,7 @@ class FlightModel:
         gear_down = bool(c.gear_down) or bool(state.on_ground)
         self._set_speedbrake(c.speedbrake, gear_down, dt)
         self._set("gear/gear-cmd-norm", 1.0 if gear_down else 0.0)
+        self._slew_rudder_command(yaw, dt)
 
     def _update_terrain(self) -> None:
         f = self._fdm
@@ -1232,7 +1291,11 @@ class FlightModel:
             aileron_right=ail_r,
             flaperon_left=flaperon,
             flaperon_right=flaperon,
-            rudder=_clamp(-g("fcs/rudder-pos-norm"), -1.0, 1.0),
+            rudder=(
+                _clamp(-self._rudder_cmd_norm, -1.0, 1.0)
+                if p.airborne_rudder_hook_assist
+                else _clamp(-g("fcs/rudder-pos-norm"), -1.0, 1.0)
+            ),
             lef=lef,
             nozzle_pitch=nozzle,
             speedbrake=_clamp(

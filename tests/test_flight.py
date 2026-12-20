@@ -191,8 +191,21 @@ def test_yaw_right_turns_right_in_air():
     model.reset(*ORIGIN, 3000.0, 90.0, 300.0, False)
     ctl = ControlInputs(throttle=model.trim_throttle, gear_down=False, yaw=0.5)
     s = _run(model, 2.0, ctl)
-    assert s.heading_deg > 90.3
-    assert s.rudder > 0.0
+    assert s.heading_deg > 92.0
+    assert s.rudder > 0.45
+    assert abs(s.roll_deg) < 4.0
+
+
+def test_yaw_release_settles_sideslip_in_air():
+    model = _make()
+    model.reset(*ORIGIN, 3000.0, 90.0, 430.0, False)
+    hold = ControlInputs(throttle=model.trim_throttle, gear_down=False, yaw=0.6)
+    _run(model, 3.0, hold)
+    beta_after_hold = abs(model._get("aero/beta-deg"))
+    assert beta_after_hold > 1.0
+    coast = ControlInputs(throttle=model.trim_throttle, gear_down=False)
+    _run(model, 6.0, coast)
+    assert abs(model._get("aero/beta-deg")) < beta_after_hold * 0.6
 
 
 def test_speedbrake_and_gear_commands():
