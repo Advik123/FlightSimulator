@@ -233,6 +233,7 @@ class SimApp(ShowBase):
         if reset_controls is not None:
             reset_controls()
         self._sync_input_throttle(p["on_ground"])
+        self._sync_input_ground()
         if self.animator is not None:
             self.animator.reset()
         if self.effects is not None:
@@ -262,6 +263,12 @@ class SimApp(ShowBase):
         trim = max(0.0, min(1.0, float(trim)))
         self.input.set_throttle(trim)
 
+    def _sync_input_ground(self) -> None:
+        """Keep the gear handle in step with weight-on-wheels."""
+        set_ground = getattr(self.input, "set_on_ground", None)
+        if set_ground is not None:
+            set_ground(bool(getattr(self.state, "on_ground", False)))
+
     def _drawn_strut_compression(self) -> tuple[float, float, float]:
         if self.state.crashed:
             return (0.0, 0.0, 0.0)
@@ -281,6 +288,7 @@ class SimApp(ShowBase):
     def advance(self, dt: float) -> None:
         """Run one frame of simulation + presentation for ``dt`` wall seconds."""
         dt = max(0.0, min(dt, MAX_FRAME_DT))
+        self._sync_input_ground()
         controls = self.input.poll(dt)
         if self.input.quit_requested():
             self.userExit()
@@ -313,6 +321,7 @@ class SimApp(ShowBase):
                     break
             if steps == MAX_STEPS_PER_FRAME:
                 self._accumulator = 0.0
+            self._sync_input_ground()
 
         self._pose_aircraft()
         if self.animator is not None:
@@ -359,6 +368,7 @@ class SimApp(ShowBase):
                 "autotrim": getattr(self.flight, "autotrim_status", "OFF"),
                 "rollhold": getattr(self.flight, "rollhold_status", "OFF"),
                 "autoland": getattr(self.flight, "autoland_status", "OFF"),
+                "gear_locked": bool(getattr(self.input, "gear_locked_notice", lambda: False)()),
                 "crash_reason": getattr(self.state, "crash_reason", ""),
                 "crash_details": getattr(self.state, "crash_details", ""),
             }

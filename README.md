@@ -136,7 +136,7 @@ All keys are optional; missing keys use defaults. See [`docs/DETAILS.md`](docs/D
 | `Shift` / `+` | Throttle up (held, ramps) |
 | `Ctrl` / `-` | Throttle down (held, ramps) |
 | `Tab` | Afterburner toggle |
-| `G` | Gear up/down |
+| `G` | Gear up/down (locked down while on the ground) |
 | `B` | Wheel brakes (hold) |
 | `V` | Speedbrake toggle |
 | `P` | Pause |
@@ -159,7 +159,7 @@ Enabled by default (`[input] joystick = true`). The first connected flight stick
 | Rudder axis (or yaw / right stick X) | Yaw |
 | Throttle axis | Throttle position |
 | Right trigger / left trigger (if no throttle axis) | Throttle up / down |
-| `A` button / joystick button 1 | Gear toggle |
+| `A` button / joystick button 1 | Gear toggle (locked down while on the ground) |
 | `B` button / trigger button | Afterburner toggle |
 | `X` button | Speedbrake toggle |
 | `Y` button / joystick button 2 (hold) | Wheel brakes |

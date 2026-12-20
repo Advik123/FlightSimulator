@@ -360,6 +360,8 @@ class Hud:
             flags.append(f"AUTOLAND {autoland}")
         if state.gear_pos > 0.5:
             flags.append("GEAR")
+        if info.get("gear_locked"):
+            flags.append("GEARS LOCKED")
         if float(info.get("brakes", 0.0) or 0.0) > 0.05:
             flags.append("BRAKE")
         if state.speedbrake > 0.05:

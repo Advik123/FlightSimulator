@@ -138,7 +138,7 @@ class KinematicFlight:
         s.flaperon_right, s.flaperon_left = c.roll * 0.5, -c.roll * 0.5
         s.rudder = c.yaw
         s.speedbrake = c.speedbrake
-        want_gear = 1.0 if c.gear_down else 0.0
+        want_gear = 1.0 if (c.gear_down or s.on_ground) else 0.0
         s.gear_pos += _clamp(want_gear - s.gear_pos, -dt / 4.0, dt / 4.0)
         s.sim_time_s += dt
         return self._finalize(s)
@@ -152,6 +152,8 @@ class KeyboardInput:
         self._throttle = 0.0
         self._ab = False
         self._gear = True
+        self._on_ground = False
+        self._gear_locked = False
         self._speedbrake = 0.0
         self._paused = False
         self._flags = {"camera": False, "hud": False, "mute": False, "quit": False, "reset": False}
@@ -170,8 +172,18 @@ class KeyboardInput:
         self._throttle = 0.0
         self._ab = False
         self._gear = True
+        self._gear_locked = False
         self._speedbrake = 0.0
         self._paused = False
+
+    def set_on_ground(self, on_ground: bool) -> None:
+        self._on_ground = bool(on_ground)
+        if self._on_ground:
+            self._gear = True
+
+    def gear_locked_notice(self) -> bool:
+        locked, self._gear_locked = self._gear_locked, False
+        return locked
 
     def _set_flag(self, name: str) -> None:
         self._flags[name] = True
@@ -180,6 +192,9 @@ class KeyboardInput:
         self._paused = not self._paused
 
     def _toggle_gear(self) -> None:
+        if self._on_ground and self._gear:
+            self._gear_locked = True
+            return
         self._gear = not self._gear
 
     def _toggle_ab(self) -> None:

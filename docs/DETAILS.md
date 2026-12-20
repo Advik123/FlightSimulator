@@ -21,7 +21,7 @@ behind the same interface (see [Terrain](#terrain-flat-placeholder)).
 | Shift / + | Throttle up |
 | Ctrl / - | Throttle down |
 | Tab | Afterburner |
-| G | Gear up/down |
+| G | Gear up/down (locked down while on the ground) |
 | B | Brakes (hold) |
 | V | Speedbrake |
 | P | Pause |

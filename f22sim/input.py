@@ -12,7 +12,7 @@ L               auto-land toggle (virtual runway along current heading)
 Shift / +       throttle up (held, ramps)
 Ctrl / -        throttle down (held, ramps)
 Tab             afterburner toggle
-G               gear toggle
+G               gear toggle (locked down while on the ground)
 B               wheel brakes (held)
 V               speedbrake toggle
 P               pause toggle
@@ -134,6 +134,8 @@ class InputManager:
         self._yaw_hold_s = 0.0
         self._afterburner = False
         self._gear_down = True
+        self._on_ground = False
+        self._gear_locked_s = 0.0
         self._speedbrake_on = False
         self._paused = False
         self._reset = False
@@ -197,6 +199,7 @@ class InputManager:
         self._autoland = False
         self._afterburner = False
         self._gear_down = True
+        self._gear_locked_s = 0.0
         self._speedbrake_on = False
         self._paused = False
         self._reset = False
@@ -226,8 +229,25 @@ class InputManager:
         """Toggle afterburner."""
         self._afterburner = not self._afterburner
 
+    def set_on_ground(self, on_ground: bool) -> None:
+        """Tell the gear handle whether the jet is on the ground."""
+        self._on_ground = bool(on_ground)
+        if self._on_ground:
+            self._gear_down = True
+
+    def set_gear_down(self, down: bool) -> None:
+        """Set the landing-gear handle (used after landing / reset)."""
+        self._gear_down = bool(down)
+
+    def gear_locked_notice(self) -> bool:
+        """True while the HUD should show that the gear is locked down."""
+        return self._gear_locked_s > 0.0
+
     def toggle_gear(self) -> None:
-        """Toggle landing gear."""
+        """Toggle landing gear. On the ground the gear stays down and locked."""
+        if self._on_ground and self._gear_down:
+            self._gear_locked_s = 2.0
+            return
         self._gear_down = not self._gear_down
 
     def toggle_speedbrake(self) -> None:
@@ -484,6 +504,9 @@ class InputManager:
         """Advance smoothing by ``dt`` seconds and return the current controls."""
         dt = clamp(dt, 0.0, 0.25)
         t = self._tune
+        self._gear_locked_s = max(0.0, self._gear_locked_s - dt)
+        if self._on_ground:
+            self._gear_down = True
 
         pitch_t = self._axis_target(self._any("w", "up"), self._any("s", "down"))
         roll_t = self._axis_target(self._any("a", "left"), self._any("d", "right"))

@@ -140,6 +140,30 @@ def test_autoland_clears_afterburner():
     assert not out.autoland and not out.afterburner
 
 
+def test_gear_locked_on_ground():
+    mgr = make()
+    mgr.set_on_ground(True)
+    mgr.toggle_gear()
+    out = mgr.poll(0.1)
+    assert out.gear_down
+    assert mgr.gear_locked_notice()
+    mgr.set_on_ground(False)
+    mgr.toggle_gear()
+    assert not mgr.poll(0.1).gear_down
+    mgr.toggle_gear()
+    assert mgr.poll(0.1).gear_down
+
+
+def test_landing_latches_gear_handle_down():
+    mgr = make()
+    mgr.toggle_gear()
+    assert not mgr.poll(0.1).gear_down
+    mgr.set_on_ground(True)
+    assert mgr.poll(0.1).gear_down
+    mgr.set_on_ground(False)
+    assert mgr.poll(0.1).gear_down
+
+
 def test_toggles_and_one_shots():
     mgr = make()
     ev = mgr.base.events

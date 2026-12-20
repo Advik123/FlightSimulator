@@ -1041,8 +1041,12 @@ class FlightModel:
             if not self._on_runway_surface(x, y):
                 brake_cmd = _clamp(brakes + DIRT_EXTRA_BRAKE, 0.0, 1.0)
         self._set_brakes(brake_cmd)
-        self._set_speedbrake(c.speedbrake, c.gear_down, dt)
-        self._set("gear/gear-cmd-norm", 1.0 if c.gear_down else 0.0)
+        # Weight on wheels holds the gear down, including after auto-land hands
+        # control back with a leftover gear-up handle from the previous flight.
+        gear_down = bool(c.gear_down) or bool(state.on_ground)
+        self._set_speedbrake(c.speedbrake, gear_down, dt)
+        self._set("gear/gear-cmd-norm", 1.0 if gear_down else 0.0)
+
     def _update_terrain(self) -> None:
         f = self._fdm
         x, y = self._frame.to_local(f["position/lat-geod-deg"], f["position/long-gc-deg"])

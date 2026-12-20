@@ -8,7 +8,7 @@ import pytest
 from f22sim.autoland import AUTOLAND_DEFAULTS, AutoLand, AutoLandInputs
 from f22sim.flight import FlightModel
 from f22sim.types import ControlInputs
-from tests.test_flight import ORIGIN, _make
+from tests.test_flight import ORIGIN, _make, _run
 
 
 def _u(**kw) -> AutoLandInputs:
@@ -105,3 +105,38 @@ def test_closed_loop_autoland_no_crash(agl, ias):
     limit = AUTOLAND_DEFAULTS["crash_sink_limit_fpm"] - AUTOLAND_DEFAULTS["touchdown_sink_margin_fpm"]
     assert touch_vs > -limit
     assert touch_ias < 220.0
+
+
+def test_autoland_disengage_on_ground_keeps_gear_down():
+    """A leftover gear-up handle from the previous flight must not retract after landing."""
+    model = _make(terrain=lambda x, y: 702.0)
+    terrain = 702.0
+    model.reset(*ORIGIN, terrain + 180.0, 90.0, 240.0, False)
+    ctl = ControlInputs(autoland=True, gear_down=False, throttle=model.trim_throttle)
+    state = model._last_state
+    t = 0.0
+    while t < 90.0:
+        state = model.step(1 / 60, ctl)
+        t += 1 / 60
+        if model.autoland_status == "LANDED" or state.crashed:
+            break
+    assert not state.crashed and state.on_ground and state.gear_pos > 0.9
+    state = _run_disengage(model)
+    assert state.on_ground and state.gear_pos > 0.95
+    assert model.autoland_status == "OFF"
+
+
+def _run_disengage(model: FlightModel, seconds: float = 6.0):
+    return _run(model, seconds, ControlInputs(autoland=False, gear_down=False, pitch=0.5, throttle=0.0))
+
+
+def test_autoland_disengage_in_air_restores_gear_up():
+    model = _make(terrain=lambda x, y: 702.0)
+    model.reset(*ORIGIN, 1500.0, 90.0, 250.0, False)
+    s = _run(model, 8.0, ControlInputs(throttle=model.trim_throttle, gear_down=False))
+    assert not s.on_ground and s.gear_pos < 0.1
+    s = _run(model, 8.0, ControlInputs(autoland=True, gear_down=False, throttle=model.trim_throttle))
+    assert model.autoland_enabled and s.gear_pos > 0.9
+    s = _run(model, 8.0, ControlInputs(autoland=False, gear_down=False, pitch=0.5, throttle=model.trim_throttle))
+    assert not s.on_ground and model.autoland_status == "OFF"
+    assert s.gear_pos < 0.1

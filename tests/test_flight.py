@@ -390,6 +390,13 @@ def test_crash_into_terrain_is_clamped():
 FLAT_ELEVATION_M = 702.0
 
 
+def test_gear_stays_down_while_on_the_ground():
+    model = _make(terrain=lambda x, y: FLAT_ELEVATION_M)
+    model.reset(*ORIGIN, FLAT_ELEVATION_M, 58.0, 0.0, True)
+    s = _run(model, 6.0, ControlInputs(throttle=0.0, gear_down=False))
+    assert s.on_ground and s.gear_pos > 0.95
+
+
 def test_ground_spawn_on_flat_ground_rests_on_gear_with_zero_rates():
     model = _make(terrain=lambda x, y: FLAT_ELEVATION_M)
     s = model.reset(*ORIGIN, FLAT_ELEVATION_M, 58.0, 0.0, True)

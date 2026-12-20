@@ -61,6 +61,8 @@ def test_annunciators_and_text(base):
     assert hud.alt.getText().strip() == "9843"
     assert hud.hdg.getText() == "045"
     assert hud.trim.getText() == "TRIM +0.42"
+    hud.update(sample(gear_pos=1.0), {"gear_locked": True})
+    assert hud.annun.getText() == "GEAR  GEARS LOCKED"
 
 
 def test_ladder_rolls_and_moves(base):
