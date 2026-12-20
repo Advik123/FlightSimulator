@@ -28,6 +28,7 @@ behind the same interface (see [Terrain](#terrain-flat-placeholder)).
 | R | Reset to start |
 | C | Cycle camera: chase / cockpit / orbit |
 | H | Toggle HUD |
+| M | Mute all sound; sonic boom visuals still play |
 | Esc | Quit |
 
 Joystick / gamepad is supported (`[input] joystick = true`).
@@ -99,7 +100,7 @@ adds a correction node if the glb differs.
 
 - Startup logs `Subsystems loaded: {...}` showing which implementations are active
   (real modules vs `f22sim/fallbacks.py`).
-- Windowed `main.py` plays engine audio from `assets/sounds/`. Offscreen runs and the test suite set `audio-library-name null`.
+- Windowed `main.py` plays engine audio from `assets/sounds/`. Press `M` to mute all sound; the sonic boom ripple and shake still play. Offscreen runs and the test suite set `audio-library-name null`.
 - `main.py --smoke`: offscreen scripted checks (runway sit/takeoff/climb/gear retract,
   airborne trim hold, camera cycle, HUD update) and writes `screenshots_integration_*.png`.
   This uses Windows-only memory calls for its benchmark numbers.

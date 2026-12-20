@@ -19,6 +19,7 @@ P               pause toggle
 R               reset (one-shot)
 C               camera toggle (one-shot)
 H               HUD toggle (one-shot)
+M               mute all sound (one-shot); sonic boom visuals still play
 Esc             quit
 """
 from __future__ import annotations
@@ -138,6 +139,7 @@ class InputManager:
         self._reset = False
         self._camera_toggle = False
         self._hud_toggle = False
+        self._mute_toggle = False
         self._quit = False
 
         self._device: Any = None
@@ -158,6 +160,7 @@ class InputManager:
             ("r", self.request_reset),
             ("c", self.request_camera_toggle),
             ("h", self.request_hud_toggle),
+            ("m", self.request_mute_toggle),
             ("t", self.toggle_autotrim),
             ("y", self.toggle_rollhold),
             ("l", self.toggle_autoland),
@@ -199,6 +202,7 @@ class InputManager:
         self._reset = False
         self._camera_toggle = False
         self._hud_toggle = False
+        self._mute_toggle = False
         self._prev_buttons.clear()
 
     def toggle_autotrim(self) -> None:
@@ -246,6 +250,10 @@ class InputManager:
         """Latch a one-shot HUD toggle request."""
         self._hud_toggle = True
 
+    def request_mute_toggle(self) -> None:
+        """Latch a one-shot mute toggle request."""
+        self._mute_toggle = True
+
     def request_quit(self) -> None:
         """Latch a quit request."""
         self._quit = True
@@ -258,6 +266,11 @@ class InputManager:
     def hud_toggle_requested(self) -> bool:
         """Return True once per HUD-toggle press."""
         value, self._hud_toggle = self._hud_toggle, False
+        return value
+
+    def mute_toggle_requested(self) -> bool:
+        """Return True once per mute-toggle press."""
+        value, self._mute_toggle = self._mute_toggle, False
         return value
 
     def quit_requested(self) -> bool:

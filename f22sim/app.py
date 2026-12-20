@@ -69,6 +69,7 @@ class SimApp(ShowBase):
 
         self.paused = False
         self.crashed = False
+        self.muted = False
         self._prev_autoland_status = "OFF"
         self._accumulator = 0.0
         self.terrain = create_terrain(self, self.sim_config)
@@ -288,6 +289,8 @@ class SimApp(ShowBase):
             self.camera_rig.cycle_mode()
         if self.hud is not None and getattr(self.input, "hud_toggle_requested", lambda: False)():
             self.hud.set_visible(not self.hud.visible)
+        if getattr(self.input, "mute_toggle_requested", lambda: False)():
+            self.muted = not self.muted
         self.paused = bool(controls.paused)
 
         if controls.reset:
@@ -326,6 +329,7 @@ class SimApp(ShowBase):
                 bool(controls.afterburner),
                 paused=self.paused,
                 crashed=self.crashed,
+                muted=self.muted,
             )
             boom_count = int(getattr(self.audio, "boom_play_count", 0))
             if boom_count > getattr(self, "_boom_seen", 0) and getattr(self, "boomfx", None) is not None:

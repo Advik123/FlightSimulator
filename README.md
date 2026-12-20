@@ -41,7 +41,7 @@ The flying location is **Edwards AFB, CA** (runway 04R/22L). The ground is curre
 - **Flat placeholder terrain** at 702 m MSL (Edwards runway 04R elevation) with a flush procedurally textured runway strip, desert ground, gradient sky, sun, and distance haze.
 - **Input devices**: keyboard, joystick/gamepad (detected automatically), and optional mouse flight.
 - **Crash detection**: the jet crashes when its center of gravity goes below the ground surface.
-- **Engine audio**: idle, military-thrust, and afterburner loops follow throttle and afterburner; a sonic boom plays once when Mach crosses 1, with a screen ripple and camera shake. Windowed runs play sound; tests and offscreen runs keep audio off.
+- **Engine audio**: idle, military-thrust, and afterburner loops follow throttle and afterburner; a sonic boom plays once when Mach crosses 1, with a screen ripple and camera shake. Press `M` to mute all sound; the sonic boom ripple and shake still play. Windowed runs play sound; tests and offscreen runs keep audio off.
 - **Headless test suite** (`pytest`) plus scripted smoke and benchmark modes.
 
 ## Requirements
@@ -143,6 +143,7 @@ All keys are optional; missing keys use defaults. See [`docs/DETAILS.md`](docs/D
 | `R` | Reset to start |
 | `C` | Cycle camera: chase → cockpit → orbit |
 | `H` | Toggle HUD |
+| `M` | Mute all sound; the sonic boom ripple and shake still play |
 | `Esc` | Quit |
 
 Keyboard axes ramp smoothly, use expo, and are capped at a partial deflection for short taps, reaching full deflection only after holding the key (see [`docs/FLIGHT_TUNING.md`](docs/FLIGHT_TUNING.md)).

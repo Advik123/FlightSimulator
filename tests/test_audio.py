@@ -188,6 +188,26 @@ def test_sonic_boom_wav_blends_out_to_silence():
     assert float(np.sqrt(np.mean(tail * tail))) < 50.0
 
 
+def test_mute_silences_audio_but_still_counts_sonic_boom():
+    audio, sounds = _engine()
+    _settle(audio, 0.8, afterburner=True)
+    assert audio.snapshot()["loops_playing"]
+    audio.update(0.05, 0.8, 0.95, True, muted=True)
+    snap = audio.snapshot()
+    assert not snap["loops_playing"]
+    assert not snap["idle_playing"]
+    assert not snap["military_playing"]
+    assert not snap["afterburner_playing"]
+    audio.update(0.05, 0.8, 1.00, True, muted=True)
+    assert audio.boom_play_count == 1
+    assert sounds["sonic_boom.wav"].status() != FakeSound.PLAYING
+    audio.update(0.05, 0.8, 1.10, True, muted=True)
+    assert audio.boom_play_count == 1
+    audio.update(0.05, 0.8, 1.10, True, muted=False)
+    assert audio.snapshot()["loops_playing"]
+    audio.stop()
+
+
 def test_missing_sound_file_warns_and_keeps_going(tmp_path, caplog):
     audio = EngineAudio(loader=None, sound_dir=tmp_path, enabled=True, load_sfx=lambda _p: FakeSound())
     assert audio.enabled is False

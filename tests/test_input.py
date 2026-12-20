@@ -143,13 +143,14 @@ def test_autoland_clears_afterburner():
 def test_toggles_and_one_shots():
     mgr = make()
     ev = mgr.base.events
-    ev["tab"](); ev["g"](); ev["v"](); ev["p"](); ev["r"](); ev["c"](); ev["h"]()
+    ev["tab"](); ev["g"](); ev["v"](); ev["p"](); ev["r"](); ev["c"](); ev["h"](); ev["m"]()
     out = mgr.poll(0.1)
     assert out.afterburner and not out.gear_down and out.paused and out.reset
     assert 0 < out.speedbrake <= 1
     assert not mgr.poll(0.1).reset
     assert mgr.camera_mode_toggle_requested() and not mgr.camera_mode_toggle_requested()
     assert mgr.hud_toggle_requested() and not mgr.hud_toggle_requested()
+    assert mgr.mute_toggle_requested() and not mgr.mute_toggle_requested()
     assert not mgr.quit_requested()
     ev["escape"]()
     assert mgr.quit_requested()

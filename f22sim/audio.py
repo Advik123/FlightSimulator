@@ -246,10 +246,11 @@ class EngineAudio:
         *,
         paused: bool = False,
         crashed: bool = False,
+        muted: bool = False,
     ) -> None:
         if not self.enabled:
             return
-        silenced = bool(paused or crashed)
+        silenced = bool(paused or crashed or muted)
         targets = mix_targets(throttle_pos, afterburner and not silenced, silenced=silenced)
         self.last_mix = targets
         dt = max(0.0, float(dt))
@@ -259,6 +260,15 @@ class EngineAudio:
         self._idle_rate = _slew(self._idle_rate, targets["idle_rate"], dt, PITCH_TAU_S)
         self._mil_rate = _slew(self._mil_rate, targets["military_rate"], dt, PITCH_TAU_S)
         self._ab_rate = _slew(self._ab_rate, targets["afterburner_rate"], dt, PITCH_TAU_S)
+
+        if muted and not paused and not crashed:
+            self.stop_loops()
+            if self.boom is not None and _is_playing(self.boom):
+                self.boom.stop()
+            # Keep the Mach trigger alive while muted so the visual boom still fires.
+            if self.boom_trigger.update(mach):
+                self._play_boom(play_sound=False)
+            return
 
         if silenced:
             self._boom_duck_left = 0.0
@@ -326,7 +336,11 @@ class EngineAudio:
         _set_voice(self.military, self._mil_vol * gain, self._mil_rate)
         _set_voice(self.afterburner, self._ab_vol * gain, self._ab_rate)
 
-    def _play_boom(self) -> None:
+    def _play_boom(self, *, play_sound: bool = True) -> None:
+        self.boom_play_count += 1
+        log.info("Sonic boom")
+        if not play_sound:
+            return
         if self.boom is None:
             log.warning("Sonic boom triggered, but the boom sound is not loaded")
             return
@@ -334,8 +348,6 @@ class EngineAudio:
         self.boom.stop()
         self.boom.setVolume(BOOM_VOLUME)
         self.boom.play()
-        self.boom_play_count += 1
-        log.info("Sonic boom")
 
     def _fade_boom(self) -> None:
         """Ease the boom out over its last seconds so it does not cut off."""
