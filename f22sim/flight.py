@@ -103,6 +103,7 @@ class _ModelProfile:
     speedbrake_binary: bool          # True when FCS switch tests speedbrake-cmd-norm eq 1
     speedbrake_drag_cd: Optional[float] = None  # if set, bypass stock SB aero and apply pure drag
     airborne_rudder_hook_assist: bool = False  # F-16 yaw FBW keeps rudder near neutral; use hook for aero
+    sim_tvc: bool = False            # True: this sim drives the nozzle via propulsion/engine/pitch-angle-rad
 
 
 _F16_PROFILE = _ModelProfile(
@@ -121,6 +122,7 @@ _F16_PROFILE = _ModelProfile(
     speedbrake_binary=True,
     speedbrake_drag_cd=F16_SPEEDBRAKE_CD,
     airborne_rudder_hook_assist=True,
+    sim_tvc=True,
 )
 
 _F22_PROFILE = _ModelProfile(
@@ -166,6 +168,10 @@ FLIGHT_TUNING_DEFAULTS: dict[str, float] = {
     "aoa_limit_soft_deg": 16.0,
     "high_pitch_attitude_soft_deg": 55.0,
     "high_pitch_attitude_hard_deg": 78.0,
+    "tvc_max_deg": 20.0,
+    "tvc_rate_dps": 60.0,
+    "tvc_full_authority_below_kts": 250.0,
+    "tvc_zero_authority_above_kts": 500.0,
 }
 
 TerrainFn = Callable[[float, float], float]
@@ -225,6 +231,7 @@ class FlightModel:
         self._crash_details = ""
         self._was_airborne = False
         self._aoa_limit_off = False
+        self._tvc_pos = 0.0
         self._runway = self._load_runway_config(config)
         self._tune = dict(FLIGHT_TUNING_DEFAULTS)
         for key, default in FLIGHT_TUNING_DEFAULTS.items():
@@ -233,6 +240,7 @@ class FlightModel:
                     self._tune[key] = float(flight_cfg[key])
                 except (TypeError, ValueError):
                     self._tune[key] = default
+        self._tvc_enabled = bool(flight_cfg.get("tvc", True))
         autotrim_tune = {k: v for k, v in flight_cfg.items() if k in AUTOTRIM_DEFAULTS}
         self._autotrim_default = bool(flight_cfg.get("autotrim", True))
         self._autotrim = PitchAutotrim(autotrim_tune, enabled=self._autotrim_default)
@@ -310,6 +318,34 @@ class FlightModel:
 
     def _read_vs_fpm(self) -> float:
         return _finite(self._get("velocities/h-dot-fps"), 0.0) * FPM_PER_FPS
+
+    @property
+    def tvc_enabled(self) -> bool:
+        """True when the sim drives the pitch nozzle (f16 model with ``[flight] tvc`` on)."""
+        return self._profile.sim_tvc and self._tvc_enabled
+
+    def _tvc_authority(self, ias_kts: float) -> float:
+        """1 at low speed, fading to 0 at high dynamic pressure where the stabilators are enough."""
+        t = self._tune
+        lo, hi = t["tvc_full_authority_below_kts"], t["tvc_zero_authority_above_kts"]
+        return _clamp((hi - ias_kts) / max(1.0, hi - lo), 0.0, 1.0)
+
+    def _update_tvc(self, shaped_pitch: float, ias_kts: float, dt: float, gear_cmd_down: bool = False) -> None:
+        """Slew the pitch nozzle toward the shaped stick command and push it to JSBSim.
+
+        ``_tvc_pos`` is -1..1 with +1 = nose-up thrust deflection. The command is the
+        already-limited pitch command, so a centered stick returns the nozzle to zero,
+        and with the AoA limiter on the nozzle fades out together with the stick.
+        The nozzle is locked at zero on the ground and while the gear is down or commanded down.
+        """
+        if not self.tvc_enabled:
+            return
+        t = self._tune
+        locked = gear_cmd_down or self._last_state.on_ground or self._get("gear/gear-pos-norm") > 0.05
+        target = 0.0 if locked else _clamp(shaped_pitch, -1.0, 1.0) * self._tvc_authority(ias_kts)
+        max_step = math.radians(t["tvc_rate_dps"]) * max(0.0, dt) / max(1e-6, math.radians(t["tvc_max_deg"]))
+        self._tvc_pos += _clamp(target - self._tvc_pos, -max_step, max_step)
+        self._set("propulsion/engine/pitch-angle-rad", -self._tvc_pos * math.radians(t["tvc_max_deg"]))
 
     @property
     def aoa_limit_off(self) -> bool:
@@ -470,6 +506,7 @@ class FlightModel:
         self._g_reg = 1.0
         self._sb_pos = 0.0
         self._rudder_cmd_norm = 0.0
+        self._tvc_pos = 0.0
         self._was_airborne = not on_ground
         self._last_reset = (lat, lon, alt_msl_m, heading_deg, speed_kts, on_ground)
         x, y = self._frame.to_local(lat, lon)
@@ -1046,6 +1083,7 @@ class FlightModel:
         self._autoland_engaged_prev = self._autoland.engaged
         if al_out is not None:
             pitch_cmd = self._shape_pitch_command(al_out.pitch, ias)
+            self._update_tvc(0.0, ias, dt)
             roll_cmd = self._shape_roll_command(al_out.roll, ias)
             yaw = _clamp(al_out.yaw, -1.0, 1.0)
             self._set("fcs/elevator-cmd-norm", -pitch_cmd)
@@ -1081,6 +1119,7 @@ class FlightModel:
         pitch_cmd = self._shape_pitch_command(stick, ias, limit_aoa_g=not self._aoa_limit_off)
         if pitch_cmd < 0.0 and state.on_ground:
             pitch_cmd *= self._nose_squat_authority()
+        self._update_tvc(pitch_cmd, ias, dt, bool(c.gear_down))
         if dt > 0.0:
             self._run_autotrim(c, dt, stick)
         roll_cmd = self._shape_roll_command(_clamp(c.roll, -1.0, 1.0), ias)
@@ -1266,7 +1305,9 @@ class FlightModel:
         else:
             lef = _clamp(lef_val, 0.0, 1.0)
         tvc_val = g("fcs/tvc-pos-norm")
-        if "fcs/tvc-pos-norm" in self._missing:
+        if self.tvc_enabled:
+            nozzle = _clamp(self._tvc_pos, -1.0, 1.0)
+        elif "fcs/tvc-pos-norm" in self._missing:
             nozzle = _clamp(0.5 * elevator, -1.0, 1.0)
         else:
             nozzle = _clamp(tvc_val, -1.0, 1.0)

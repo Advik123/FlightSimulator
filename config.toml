@@ -59,6 +59,7 @@ afterburner_glow = true       # nozzle glow, lit only with afterburner (off othe
 [flight]
 jsbsim_model = "f16"          # "f16" (default, JSBSim official F-16 FCS) or "f22" (bundled legacy F-22)
 rate_hz = 120
+tvc = true                    # pitch thrust vectoring on the f16 model (nozzle +/-20 deg, tied to stick pitch)
 roll_hold = true              # bank-attitude hold with the roll stick centred (toggle in flight with Y)
 autotrim = true               # F-22 style 1-G pitch autotrim (toggle in flight with T); see docs/FLIGHT_TUNING.md
 # Stick authority and limiter tuning (see docs/FLIGHT_TUNING.md)

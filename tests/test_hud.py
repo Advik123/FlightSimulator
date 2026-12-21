@@ -73,6 +73,14 @@ def test_aoa_limit_off_annunciator_and_true_aoa(base):
     assert "AOA LIMIT OFF" not in hud.annun.getText()
 
 
+def test_tvc_flag_shows_nozzle_deflection(base):
+    hud = Hud(base)
+    hud.update(sample(nozzle_pitch=0.5), {})
+    assert "TVC +10" in hud.annun.getText()
+    hud.update(sample(nozzle_pitch=0.0), {})
+    assert "TVC" not in hud.annun.getText()
+
+
 def test_ladder_rolls_and_moves(base):
     hud = Hud(base)
     hud.update(sample(roll_deg=30, pitch_deg=0), {})

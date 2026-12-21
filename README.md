@@ -36,7 +36,7 @@ The flying location is **Edwards AFB, CA** (runway 04R/22L). The ground is curre
 - **Three camera views**: smoothed chase camera, first-person cockpit, and mouse-controlled orbit. Cycle with `C`, or start in a chosen view with `--view`.
 - **First-person cockpit overlay** drawn in 2D screen space: canopy frame, tinted HUD combiner glass, glareshield, Up-Front Controller (UFC), caution/advisory annunciator strips, an AoA indexer, and three live MFDs (PFD, tactical/radar, status/stores).
 - **Green HUD** with pitch ladder, flight path marker, heading tape, airspeed, altitude, vertical speed, Mach, G, AoA, throttle/afterburner, trim, autotrim and roll-hold status, and gear/brake/speedbrake/crash/pause indicators.
-- **Animated F-22 model** (`F-22 Model/F22Raptor_game.glb`, the default; the older `F22_Raptor_v3.glb` remains available): stabilators, ailerons, flaperons, rudders, leading-edge flaps, pitch nozzles, landing gear, and gear doors move with the flight state using hinge data stored in the model. The game model is derived from bohmerang's Sketchfab F-22 (CC BY-NC-SA); see [Licenses & Third-Party Attributions](#licenses--third-party-attributions).
+- **Animated F-22 model** (`F-22 Model/F22Raptor_game.glb`, the default; the older `F22_Raptor_v3.glb` remains available): stabilators, ailerons, flaperons, rudders, leading-edge flaps, pitch nozzles (driven by the real thrust-vectoring deflection), landing gear, and gear doors move with the flight state using hinge data stored in the model. The game model is derived from bohmerang's Sketchfab F-22 (CC BY-NC-SA); see [Licenses & Third-Party Attributions](#licenses--third-party-attributions).
 - **Start on the ground or in the air**: wheels-down at the 04R threshold position, or airborne over the base. `R` resets to the configured start and restores all controls, visuals, and the camera.
 - **Flat placeholder terrain** at 702 m MSL (Edwards runway 04R elevation) with a flush procedurally textured runway strip, desert ground, gradient sky, sun, and distance haze.
 - **Input devices**: keyboard, joystick/gamepad (detected automatically), and optional mouse flight.
@@ -279,7 +279,7 @@ These items are **not implemented on `main`** yet (the cockpit view, 1-G autotri
 - **Realistic terrain rework**: replace the flat placeholder with detailed terrain and environment (`data/nellis_dem.tif` is kept for this).
 - **Dedicated F-22 propulsion model**: replace the stock F-16 engine with F-22-class propulsion for authentic performance, including Mach 2.25 top speed and supercruise.
 - **Custom F-22 flight model and fly-by-wire control laws**, validated against real data.
-- **2D pitch thrust vectoring** physics (nozzles are currently animated visually only) and high-AoA maneuvers such as the Cobra.
+- **High-AoA maneuvers** such as the Cobra (pitch thrust vectoring physics is in; post-stall tuning and replayable maneuvers are in progress).
 - **High-alpha flight behavior**: pitching the nose up while maintaining level flight path.
 - **Functional weapons and radar**: live radar contacts and weapons systems (the cockpit tactical display and stores list are currently visual only).
 - **Enemy AI dogfights**, including **TCAS** traffic display on the HUD with climb/descend advisories.

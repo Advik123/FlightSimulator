@@ -72,6 +72,10 @@ Speed-dependent scaling runs in `FlightModel._apply_controls` before elevator/ai
 | `aoa_limit_soft_deg` | 16 | Start AoA limiting |
 | `high_pitch_attitude_soft_deg` | 55 | Start pitch-attitude limiting |
 | `high_pitch_attitude_hard_deg` | 78 | Pitch attitude where nose-up fades out |
+| `tvc` | true | Pitch thrust vectoring on the `f16` model (see below) |
+| `tvc_max_deg` | 20 | Nozzle deflection limit |
+| `tvc_rate_dps` | 60 | Nozzle slew rate |
+| `tvc_full_authority_below_kts` / `tvc_zero_authority_above_kts` | 250 / 500 | IAS band where TVC authority fades from full to zero |
 
 ## Implementation notes
 
@@ -253,3 +257,14 @@ With the override off (`AOA LIMIT OFF` on the HUD, `LIM OFF` on the cockpit stat
 - G is not capped, so the jet can pull well past 9 G.
 - The HUD AoA is the true `aero/alpha-deg` wrapped to +/-180 deg, not clamped to 60 deg.
 - The override only acts airborne. On the ground the limiter stays on.
+
+## Pitch thrust vectoring
+
+The stock JSBSim F-16 has no nozzle, so the sim drives one (`FlightModel._update_tvc`, `[flight] tvc`). It tilts the engine thrust vector through the JSBSim property `propulsion/engine/pitch-angle-rad`. The engine sits about 4.9 m aft of the CG, so the tilt gives a real pitch moment of thrust x arm x sin(deflection), and a small thrust component along the lift axis.
+
+- The nozzle command is the shaped pitch command, after the speed, G, AoA and attitude limits. A centered stick returns the nozzle to zero. With the AoA limiter on, the nozzle fades out as the limiter closes, and with the override off (`O`) it can pull the nose through the stall.
+- Deflection is limited to `tvc_max_deg` and slewed at `tvc_rate_dps`.
+- Authority is full below `tvc_full_authority_below_kts` and fades to zero by `tvc_zero_authority_above_kts`.
+- The nozzle is locked at zero on the ground and while the gear is down or commanded down.
+- `AircraftState.nozzle_pitch` (+1 = nose-up deflection) now carries the real nozzle, which drives the model's nozzle animation and the HUD `TVC` flag. With `tvc = false` the animation falls back to a fraction of the elevator.
+- The legacy `jsbsim_model = "f22"` keeps its own native TVC and is not touched.
