@@ -4,9 +4,11 @@ from __future__ import annotations
 import subprocess
 import sys
 
+import math
+
 import numpy as np
 import pytest
-from panda3d.core import NodePath
+from panda3d.core import NodePath, Vec3
 
 from f22sim import effects as fx
 from f22sim.effects import (
@@ -296,3 +298,17 @@ def test_app_wires_effects_and_resets_them():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "APP_EFFECTS_OK" in result.stdout
+
+
+def test_flat_nozzle_flame_starts_at_the_exit_and_follows_the_flaps(scene):
+    render, aircraft = scene
+    glow = AfterburnerGlow(aircraft)
+    glow.fit_flat_nozzles((0.64, -7.55, 2.05))
+    glow.set_vector_angle(-20.0)   # flaps trailing edge up
+    for nozzle in glow.nozzles:
+        assert abs(nozzle.get_x(aircraft)) == pytest.approx(0.64)
+        aft = aircraft.get_relative_vector(nozzle, Vec3(0.0, -1.0, 0.0))
+        assert aft.z == pytest.approx(math.sin(math.radians(20.0)), abs=1e-3)
+    glow.update(DT, True)
+    width, _, height = glow._plumes[0].get_scale()
+    assert height < width

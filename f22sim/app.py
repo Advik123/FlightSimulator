@@ -23,6 +23,7 @@ from f22sim.attitude import jsbsim_to_pose_quat
 from f22sim.camera import CameraRig
 from f22sim.config import load_config
 from f22sim.model import drawn_strut_compression_m, load_aircraft
+from f22sim.nozzles import NOZZLE_EXIT_M
 from f22sim.terrain import create_terrain
 from f22sim.types import ControlInputs
 
@@ -180,6 +181,9 @@ class SimApp(ShowBase):
                                  glow=flag(fx_cfg, "afterburner_glow", True))) if effects_cls else None,
             None,
         )
+        nozzles = getattr(self.animator, "nozzles", None)
+        if nozzles is not None and getattr(self.effects, "glow", None) is not None:
+            self.effects.glow.fit_flat_nozzles(NOZZLE_EXIT_M)
 
         audio_cls = _optional_import("f22sim.audio", "EngineAudio", "Engine audio")
         self.audio = _build(
@@ -325,9 +329,13 @@ class SimApp(ShowBase):
 
         self._pose_aircraft()
         if self.animator is not None:
-            self.animator.apply(self.state, 0.0 if self.paused else dt, self._drawn_strut_compression())
+            self.animator.apply(self.state, 0.0 if self.paused else dt, self._drawn_strut_compression(),
+                                afterburner=controls.afterburner)
         self.camera_rig.update(dt, self.state)
         if self.effects is not None:
+            nozzles = getattr(self.animator, "nozzles", None)
+            if nozzles is not None and getattr(self.effects, "glow", None) is not None:
+                self.effects.glow.set_vector_angle(nozzles.angle_deg)
             self.effects.update(dt, self.state.tas_mps, controls.afterburner,
                                 self.camera.get_pos(self.render), paused=self.paused)
         if getattr(self, "audio", None) is not None:

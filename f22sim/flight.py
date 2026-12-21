@@ -50,6 +50,7 @@ DEFAULT_MODEL = "f16"
 FALLBACK_MODELS = ("f16",)
 
 DEFAULT_RATE_HZ = 120.0
+MAX_NOZZLE_DEG = 20.0         # drawn full nozzle travel; must equal animation.MAX_NOZZLE_DEG
 MAX_FRAME_DT_S = 0.1          # longest wall dt we try to simulate in one call
 MAX_SURFACE_DEFLECTION_TEF_DEG = 30.0
 F16_MAX_AILERON_RAD = 0.375
@@ -143,6 +144,13 @@ _MODEL_PROFILES: dict[str, _ModelProfile] = {
 }
 
 FLIGHT_TUNING_DEFAULTS: dict[str, float] = {
+    "tvc_max_deg": 20.0,
+    "tvc_rate_dps": 40.0,
+    "tvc_stick_deadband": 0.3,
+    "tvc_ias_fade_start_kts": 350.0,
+    "tvc_ias_fade_end_kts": 500.0,
+    "tvc_g_fade_start_g": 5.0,
+    "tvc_g_fade_end_g": 7.5,
     "ias_authority_ref_kts": 250.0,
     "ias_authority_floor_kts": 60.0,
     "ias_authority_exponent": 0.65,
@@ -215,6 +223,8 @@ class FlightModel:
         self._g_filt = 1.0
         self._g_reg = 1.0
         self._sb_pos = 0.0
+        self._tvc_cmd = 0.0   # pilot-tied nozzle target, -1..1 (+ = nose up)
+        self._tvc_pos = 0.0   # actuated nozzle position, -1..1
         self._rudder_cmd_norm = 0.0  # slewed pilot rudder (−1..1, JSBSim rudder-cmd sign)
         self._ground_offset_m = 0.0
         self._last_state = AircraftState()
@@ -467,6 +477,8 @@ class FlightModel:
         self._g_reg = 1.0
         self._sb_pos = 0.0
         self._rudder_cmd_norm = 0.0
+        self._tvc_cmd = 0.0
+        self._tvc_pos = 0.0
         self._was_airborne = not on_ground
         self._last_reset = (lat, lon, alt_msl_m, heading_deg, speed_kts, on_ground)
         x, y = self._frame.to_local(lat, lon)
@@ -768,6 +780,7 @@ class FlightModel:
                 self._apply_f16_airborne_rudder()
             elif self._profile.speedbrake_drag_cd is not None:
                 self._set("external_reactions/hook/magnitude", 0.0)
+            self._apply_tvc(step_s)
             self._fdm.run()
             self._accumulator -= step_s
             self._sim_time += step_s
@@ -952,6 +965,29 @@ class FlightModel:
         self._set("external_reactions/hook/z", -sa * cb)
         self._set("external_reactions/hook/magnitude", drag_lbs)
 
+    def _tvc_limit_norm(self) -> float:
+        """Largest nozzle deflection as a fraction of the drawn full travel (``MAX_NOZZLE_DEG``)."""
+        return _clamp(self._tune["tvc_max_deg"] / MAX_NOZZLE_DEG, 0.0, 1.0)
+
+    def _apply_tvc(self, step_s: float) -> None:
+        """Slew the pitch nozzle toward the stick-tied command and apply its extra pitch moment.
+
+        The stock F-16 FCS has no thrust vectoring, but its ``direct`` thruster sits about 16 ft aft
+        of the CG and JSBSim rotates the whole thrust vector by ``propulsion/engine/pitch-angle-rad``
+        (positive = nose-down moment). A nozzle deflection of delta therefore adds ``T * sin(delta)``
+        of normal force at that arm, and costs ``T * (1 - cos(delta))`` of axial thrust. Nozzle
+        positive (stick back) is a nose-up moment.
+        """
+        limit = self._tvc_limit_norm()
+        target = _clamp(self._tvc_cmd, -1.0, 1.0) * limit
+        rate = max(0.0, self._tune["tvc_rate_dps"]) / MAX_NOZZLE_DEG
+        step = rate * step_s
+        if self._tvc_pos < target:
+            self._tvc_pos = min(target, self._tvc_pos + step)
+        elif self._tvc_pos > target:
+            self._tvc_pos = max(target, self._tvc_pos - step)
+        self._set("propulsion/engine/pitch-angle-rad", -math.radians(self._tvc_pos * MAX_NOZZLE_DEG))
+
     def _slew_rudder_command(self, yaw: float, dt: float) -> None:
         """Rate-limit the pilot rudder command to match the F-16 rudder kinematic."""
         target = 0.0 if abs(yaw) < 1e-6 else _clamp(-yaw, -1.0, 1.0)
@@ -1055,6 +1091,7 @@ class FlightModel:
             self._set_speedbrake(al_out.speedbrake, al_out.gear_down, dt)
             self._set("gear/gear-cmd-norm", 1.0 if al_out.gear_down else 0.0)
             self._set("fcs/pitch-trim-cmd-norm", self._native_pitch_trim)
+            self._tvc_cmd = 0.0
             self._slew_rudder_command(yaw, dt)
             return
 
@@ -1086,6 +1123,13 @@ class FlightModel:
             dt=dt,
         ))
         roll_cmd = _clamp(roll_cmd + hold_rate * ROLL_RATE_NORM_PER_RAD_S, -1.0, 1.0)
+        db = _clamp(self._tune["tvc_stick_deadband"], 0.0, 0.95)
+        tvc = math.copysign(max(0.0, abs(pitch_cmd) - db) / (1.0 - db), pitch_cmd)
+        g0, g1 = self._tune["tvc_g_fade_start_g"], self._tune["tvc_g_fade_end_g"]
+        tvc *= _clamp((g1 - abs(self._g_filt)) / max(0.1, g1 - g0), 0.0, 1.0)
+        k0, k1 = self._tune["tvc_ias_fade_start_kts"], self._tune["tvc_ias_fade_end_kts"]
+        tvc *= _clamp((k1 - ias) / max(1.0, k1 - k0), 0.0, 1.0)
+        self._tvc_cmd = 0.0 if state.on_ground else tvc
         self._set("fcs/elevator-cmd-norm", -pitch_cmd)
         self._set("fcs/aileron-cmd-norm", roll_cmd)
         self._set("fcs/rudder-cmd-norm", -yaw)
@@ -1255,11 +1299,7 @@ class FlightModel:
             lef = _clamp((aoa_raw - 2.0) / 18.0, 0.0, 1.0)
         else:
             lef = _clamp(lef_val, 0.0, 1.0)
-        tvc_val = g("fcs/tvc-pos-norm")
-        if "fcs/tvc-pos-norm" in self._missing:
-            nozzle = _clamp(0.5 * elevator, -1.0, 1.0)
-        else:
-            nozzle = _clamp(tvc_val, -1.0, 1.0)
+        nozzle = _clamp(self._tvc_pos, -1.0, 1.0)
         vs_fpm = self._read_vs_fpm()
         ias_kts = self._read_indicated_airspeed_kts(on_ground, aoa_raw)
         gear_compression, gear_loaded = self._gear_strut_state()

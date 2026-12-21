@@ -70,6 +70,7 @@ PLUME_R1_M = 1.7
 CORE_LENGTH_M = 5.0
 CORE_R0_M = 0.35
 CORE_R1_M = 0.9
+FLAT_NOZZLE_PLUME_SCALE = (0.8, 0.45)   # (width, height): the 2-D nozzle makes a flat exhaust
 GLOW_SPRITE_SIZE_M = 2.2
 
 AB_TAU_UP_S = 0.20
@@ -346,6 +347,7 @@ class AfterburnerGlow:
         self.nozzles: list[NodePath] = []
         self._plumes: list[NodePath] = []
         self._sprites: list[NodePath] = []
+        self._cross_section = (1.0, 1.0)
         glow_tex = _glow_texture()
         half = GLOW_SPRITE_SIZE_M * 0.5
         for side, x in (("R", NOZZLE_OFFSET_X_M), ("L", -NOZZLE_OFFSET_X_M)):
@@ -369,6 +371,22 @@ class AfterburnerGlow:
             self._sprites.append(sprite)
         self._apply_level()
 
+    def fit_flat_nozzles(self, exit_m: Sequence[float]) -> None:
+        """Start a flat plume at each rectangular nozzle exit; ``exit_m`` is (|x|, y, z)."""
+        x, y, z = exit_m
+        for nozzle in self.nozzles:
+            nozzle.set_pos(math.copysign(x, nozzle.get_x()), y, z)
+        self._cross_section = FLAT_NOZZLE_PLUME_SCALE
+        for plume in self._plumes:
+            plume.set_scale(self._cross_section[0], 1.0, self._cross_section[1])
+        for sprite in self._sprites:
+            sprite.set_scale(self._cross_section[0], 1.0, self._cross_section[1])
+
+    def set_vector_angle(self, angle_deg: float) -> None:
+        """Deflect the exhaust with the nozzle flaps; positive = aft end down."""
+        for nozzle in self.nozzles:
+            nozzle.set_p(angle_deg)
+
     def _apply_level(self) -> None:
         plume_alpha = AB_PLUME_ALPHA * self.level
         sprite_alpha = AB_SPRITE_ALPHA * self.level
@@ -389,7 +407,8 @@ class AfterburnerGlow:
         stretch = 1.0 + lvl * (0.08 * math.sin(self._time * 23.0) + 0.04 * math.sin(self._time * 61.0))
         girth = 1.0 + lvl * 0.03 * math.sin(self._time * 41.0)
         for plume in self._plumes:
-            plume.set_scale(girth, stretch * flicker, girth)
+            width, height = self._cross_section
+            plume.set_scale(girth * width, stretch * flicker, girth * height)
 
 
 class FlightEffects:

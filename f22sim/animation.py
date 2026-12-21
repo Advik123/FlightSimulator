@@ -19,11 +19,13 @@ import math
 import re
 import struct
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from panda3d.core import LQuaternionf, LVector3f, NodePath, Vec3
 
 from f22sim.model import NOSE_DOOR_CLEARANCE_M, ProceduralGear, attach_procedural_gear
+from f22sim.nozzles import GAME_MODEL_NAME, VectoringNozzles
 from f22sim.types import AircraftState
 
 log = logging.getLogger(__name__)
@@ -40,6 +42,8 @@ MAX_FLAPERON_DEG = 20.0
 MAX_RUDDER_DEG = 30.0
 MAX_LEF_DEG = 25.0
 MAX_NOZZLE_DEG = 20.0
+NOZZLE_AB_OPENING_DEG = 5.0      # each flap swings out this far in afterburner
+NOZZLE_AREA_RATE_DPS = 15.0
 DEFAULT_GEAR_DEG = 90.0
 DEFAULT_DOOR_DEG = 90.0
 STAB_ROLL_MIX_DEG = 8.0
@@ -186,12 +190,21 @@ class SurfaceAnimator:
         for gn in self.nodes:
             if gn.name in _KINDS:
                 self._register(gn)
+        self.nozzles: Optional[VectoringNozzles] = None
+        self._vector_deg = 0.0      # drawn flap vectoring, + = trailing edges down
+        self._opening_deg = 0.0
+        if Path(glb_path).name == GAME_MODEL_NAME:
+            try:
+                self.nozzles = VectoringNozzles(aircraft_root)
+            except ValueError as exc:
+                log.warning("animation: nozzles will not tilt: %s", exc)
 
     def reset(self) -> None:
         """Forget all motion history: the next ``apply`` snaps surfaces and gear to the state."""
         self._gear_initialised = False
         self._gear_extension = 1.0
         self._strut_comp = [0.0, 0.0, 0.0]
+        self._opening_deg = 0.0
 
     def _find(self, gn: GltfNode) -> Optional[NodePath]:
         """Resolve a glTF node in the Panda tree using its parent chain."""
@@ -275,8 +288,12 @@ class SurfaceAnimator:
                 out[name] = s * _clamp(right, -MAX_RUDDER_DEG, MAX_RUDDER_DEG)
             elif kind == "lef":
                 out[name] = s * _clamp(state.lef, 0.0, 1.0) * MAX_LEF_DEG
+            elif kind == "nozzle" and self.nozzles is not None:
+                out[name] = 0.0   # game model: this node is fixed tail structure, the flaps vector
             elif kind == "nozzle":
-                out[name] = s * _clamp(state.nozzle_pitch, -1, 1) * MAX_NOZZLE_DEG
+                # +1 = nose-up: exhaust and trailing edge go UP. The model's hinge_dir says down,
+                # which would push the tail the opposite way to the flight model's force.
+                out[name] = s * -_clamp(state.nozzle_pitch, -1, 1) * MAX_NOZZLE_DEG
             elif kind == "gear":
                 out[name] = s * gear_frac * self._gear_deg(part)
             elif kind == "door":
@@ -293,6 +310,7 @@ class SurfaceAnimator:
         state: AircraftState,
         dt: float,
         gear_compression_m: Optional[Sequence[float]] = None,
+        afterburner: bool = False,
     ) -> None:
         """Move all parts toward the targets implied by ``state``.
 
@@ -319,6 +337,16 @@ class SurfaceAnimator:
             else:
                 part.angle = _step(part.angle, tgt, SURFACE_RATE_DPS * dt)
             part.node.setQuat(self._rotated(part, part.angle))
+        if self.nozzles is not None:
+            # +1 = nose-up: exhaust and trailing edges go UP.
+            vector = -_clamp(state.nozzle_pitch, -1, 1) * MAX_NOZZLE_DEG
+            opening = NOZZLE_AB_OPENING_DEG if afterburner else 0.0
+            if first:
+                self._vector_deg, self._opening_deg = vector, opening
+            else:
+                self._vector_deg = _step(self._vector_deg, vector, SURFACE_RATE_DPS * dt)
+                self._opening_deg = _step(self._opening_deg, opening, NOZZLE_AREA_RATE_DPS * dt)
+            self.nozzles.pose(self._vector_deg, self._opening_deg)
         comp_target = tuple(gear_compression_m) if gear_compression_m is not None else (0.0, 0.0, 0.0)
         for i in range(3):
             if first:

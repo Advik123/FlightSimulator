@@ -5,10 +5,11 @@ import math
 import os
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 os.environ.setdefault("PANDA_PRC_DIR", "")
-from panda3d.core import Filename, LQuaternionf, LVector3f, loadPrcFileData  # noqa: E402
+from panda3d.core import Filename, GeomVertexReader, LQuaternionf, LVector3f, loadPrcFileData  # noqa: E402
 
 loadPrcFileData("", "window-type offscreen\naudio-library-name null\nload-display pandagl")
 
@@ -111,7 +112,7 @@ def test_full_deflections_signed_about_local_x(rig):
         "Flaperon_L": -20.0, "Flaperon_R": 20.0,
         "Rudder_L": 30.0, "Rudder_R": 30.0,   # rudder -1 = TE right = positive
         "LEF_L": -25.0, "LEF_R": -25.0,       # negative = LE down
-        "Nozzle_Pitch": 20.0,
+        "Nozzle_Pitch": -20.0,
     }
     expected["Stabilator_L"] = -25.0
     expected["Stabilator_R"] = -17.0
@@ -207,3 +208,100 @@ def test_game_model_registers_16_parts_and_gear_cycles(base):
         if "Gear" in n:
             assert local_rotation(anim.parts[n])[0] == pytest.approx(0.0, abs=0.1), n
     wrapper.removeNode()
+
+
+def test_drawn_nozzle_follows_real_nozzle_through_sustained_input(rig):
+    """The drawn hinge tracks AircraftState.nozzle_pitch (= the real nozzle), not just a spike."""
+    _, anim = rig
+    anim.apply(AircraftState(gear_pos=1.0), 0.016)
+    for target in (1.0, 0.6, -0.5, 0.0):
+        state = AircraftState(nozzle_pitch=target, gear_pos=1.0)
+        for _ in range(120):   # 2 s sustained at 60 Hz
+            anim.apply(state, 1 / 60)
+        ang, _ = local_rotation(anim.parts["Nozzle_Pitch"])
+        assert ang == pytest.approx(-target * animation.MAX_NOZZLE_DEG, abs=0.1)
+
+
+GAME_GLB = ROOT / "F-22 Model" / "F22Raptor_game.glb"
+
+
+@pytest.fixture()
+def game_rig(base):
+    from panda3d.core import NodePath
+
+    wrapper = NodePath("correction")
+    base.loader.loadModel(Filename.fromOsSpecific(str(GAME_GLB))).reparentTo(wrapper)
+    return wrapper, SurfaceAnimator(wrapper, str(GAME_GLB))
+
+
+def _bounds(node):
+    lo, hi = node.getTightBounds()
+    return (lo.y, lo.z), (hi.y, hi.z)
+
+
+FLAPS = ["Nozzle_Lower_L", "Nozzle_Lower_R", "Nozzle_Upper_L", "Nozzle_Upper_R"]
+
+
+def _settle(anim, seconds=2.0, **kwargs):
+    afterburner = kwargs.pop("afterburner", False)
+    for _ in range(int(seconds * 60)):
+        anim.apply(AircraftState(gear_pos=1.0, **kwargs), 1 / 60, afterburner=afterburner)
+    return {name: _vertices(node) for name, node in anim.nozzles.nodes.items()}
+
+
+@pytest.mark.parametrize("command", [1.0, -1.0, 0.5])
+def test_game_model_nozzle_flaps_vector_with_the_command(game_rig, command):
+    """+1 (nose up) lifts the aft lips of all four flaps; their roots stay on the fuselage."""
+    _, anim = game_rig
+    rest = _settle(anim)
+    moved = _settle(anim, nozzle_pitch=command)
+    assert sorted(rest) == FLAPS
+    for name in FLAPS:
+        aft_lip = rest[name][:, 1] < -7.2
+        lift = (moved[name][aft_lip, 2] - rest[name][aft_lip, 2]).mean()
+        assert lift * command > 0.0 and abs(lift) > 0.2 * abs(command), (name, lift)
+        root = rest[name][:, 1] >= -6.52
+        assert root.any() and np.allclose(moved[name][root], rest[name][root])
+    back = _settle(anim)
+    for name in FLAPS:
+        assert np.allclose(back[name], rest[name], atol=1e-4)
+
+
+def test_nozzle_flaps_spread_in_afterburner(game_rig):
+    _, anim = game_rig
+    rest = _settle(anim)
+    opened = _settle(anim, afterburner=True)
+    for name in FLAPS:
+        aft_lip = rest[name][:, 1] < -7.2
+        lift = (opened[name][aft_lip, 2] - rest[name][aft_lip, 2]).mean()
+        assert lift > 0.05 if "Upper" in name else lift < -0.05, (name, lift)
+
+
+def test_tail_structure_beside_the_nozzles_stays_still(game_rig):
+    _, anim = game_rig
+    _settle(anim, nozzle_pitch=1.0)
+    ang, _ = local_rotation(anim.parts["Nozzle_Pitch"])
+    assert abs(ang) < 0.1
+
+
+def test_nozzle_cut_keeps_every_fuselage_triangle(game_rig, base):
+    wrapper, anim = game_rig
+    original = base.loader.loadModel(Filename.fromOsSpecific(str(GAME_GLB)), noCache=True)
+
+    def triangles(node):
+        return node.node().getGeom(0).getPrimitive(0).decompose().getNumPrimitives()
+
+    whole = triangles(original.find("**/Fuselage/Fuselage_mesh"))
+    mesh = wrapper.find("**/Fuselage/Fuselage_mesh")
+    parts = [triangles(n) for n in anim.nozzles.nodes.values()]
+    assert all(p > 100 for p in parts)
+    assert triangles(mesh) + sum(parts) == whole
+
+
+def _vertices(node):
+    reader = GeomVertexReader(node.node().getGeom(0).getVertexData(), "vertex")
+    out = []
+    while not reader.isAtEnd():
+        v = reader.getData3()
+        out.append((v.x, v.y, v.z))
+    return np.array(out)
