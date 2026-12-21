@@ -19,11 +19,13 @@ import math
 import re
 import struct
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from panda3d.core import LQuaternionf, LVector3f, NodePath, Vec3
 
 from f22sim.model import NOSE_DOOR_CLEARANCE_M, ProceduralGear, attach_procedural_gear
+from f22sim.nozzles import GAME_MODEL_NAME, VectoringNozzles
 from f22sim.types import AircraftState
 
 log = logging.getLogger(__name__)
@@ -186,6 +188,12 @@ class SurfaceAnimator:
         for gn in self.nodes:
             if gn.name in _KINDS:
                 self._register(gn)
+        self.nozzles: Optional[VectoringNozzles] = None
+        if Path(glb_path).name == GAME_MODEL_NAME:
+            try:
+                self.nozzles = VectoringNozzles(aircraft_root)
+            except ValueError as exc:
+                log.warning("animation: nozzles will not tilt: %s", exc)
 
     def reset(self) -> None:
         """Forget all motion history: the next ``apply`` snaps surfaces and gear to the state."""
@@ -276,7 +284,9 @@ class SurfaceAnimator:
             elif kind == "lef":
                 out[name] = s * _clamp(state.lef, 0.0, 1.0) * MAX_LEF_DEG
             elif kind == "nozzle":
-                out[name] = s * _clamp(state.nozzle_pitch, -1, 1) * MAX_NOZZLE_DEG
+                # +1 = nose-up: exhaust and trailing edge go UP. The model's hinge_dir says down,
+                # which would push the tail the opposite way to the flight model's force.
+                out[name] = s * -_clamp(state.nozzle_pitch, -1, 1) * MAX_NOZZLE_DEG
             elif kind == "gear":
                 out[name] = s * gear_frac * self._gear_deg(part)
             elif kind == "door":
@@ -319,6 +329,8 @@ class SurfaceAnimator:
             else:
                 part.angle = _step(part.angle, tgt, SURFACE_RATE_DPS * dt)
             part.node.setQuat(self._rotated(part, part.angle))
+        if self.nozzles is not None:
+            self.nozzles.set_angle(self.current_angle("Nozzle_Pitch") * self.parts["Nozzle_Pitch"].sign["nozzle"])
         comp_target = tuple(gear_compression_m) if gear_compression_m is not None else (0.0, 0.0, 0.0)
         for i in range(3):
             if first:

@@ -76,7 +76,7 @@ Speed-dependent scaling runs in `FlightModel._apply_controls` before elevator/ai
 
 ## Pitch thrust vectoring
 
-The nozzle target is the shaped pitch command (after the speed, G, AoA and attitude limiters), minus the deadband, faded by speed and G, and zero on the ground and under auto-land. It is slewed at `tvc_rate_dps` and written to JSBSim's `propulsion/engine/pitch-angle-rad` (the F-16 `direct` thruster sits about 16 ft aft of the CG, so this is a real `T*sin(delta)` pitch moment and a small axial thrust loss). The same slewed value is `AircraftState.nozzle_pitch`, so the drawn `Nozzle_Pitch` follows the real nozzle. Flight dynamics remain the JSBSim F-16.
+The nozzle target is the shaped pitch command (after the speed, G, AoA and attitude limiters), minus the deadband, faded by speed and G, and zero on the ground and under auto-land. It is slewed at `tvc_rate_dps` and written to JSBSim's `propulsion/engine/pitch-angle-rad` (the F-16 `direct` thruster sits about 16 ft aft of the CG, so this is a real `T*sin(delta)` pitch moment and a small axial thrust loss). The same slewed value is `AircraftState.nozzle_pitch`, which the drawn nozzles follow: trailing edge up for nose-up. On the game model the two rectangular nozzles are part of the fuselage mesh, so `f22sim/nozzles.py` cuts them out at load time and tilts them; `Nozzle_Pitch` (the flaps beside them and the centre piece) moves with them. Flight dynamics remain the JSBSim F-16.
 | `max_pitch_up_aoa_deg` | 22 | AoA where nose-up command fades to zero |
 | `aoa_limit_soft_deg` | 16 | Start AoA limiting |
 | `high_pitch_attitude_soft_deg` | 55 | Start pitch-attitude limiting |
