@@ -240,3 +240,16 @@ Pitch authority no longer falls with speed (`pitch_authority_min = 1.0`), the G 
 ### 9 G limit and over-G crash
 
 The nose-up limiter is a low-gain PI regulator on low-pass filtered G (`g_filter_tau_s`): a cap on the nose-up command (a fraction of full-stick authority) is integrated down while G is above `g_limit_soft_g` (8.85) and back up while below it, with a small proportional term. A narrow proportional taper would have loop gain around 30 against the F-16 pitch response and rings whenever roll inputs disturb G, so only a fast backstop (from `max_commanded_g` + 0.2 = 9.2 G, fading over 0.6 G) acts on transients such as the initial pull. Roll inputs at high G still move G physically (roughly 7.5 to 9.8 G for fast stick reversals; this also happens with the pitch command held constant) but the limiter no longer amplifies it into stabilator buzz. and above `high_speed_pitch_ref_kts` (640 kt IAS) pitch authority falls as `(ref/IAS)^3` so full stick does not saturate the F-16 FCS at very high dynamic pressure (that was the uncontrolled shake near 10 G). Load factor above 9.5 G accumulates "over-G" time (it drains at half rate below 9.5 G); 1.5 s of it ends the flight with crash reason `over_g` (HUD: `OVER G`).
+
+## AoA limiter override (`O`)
+
+`O` toggles the AoA limiter override. The default is limiter on. It is a cockpit-style switch, so Reset does not change it.
+
+With the override off (`AOA LIMIT OFF` on the HUD, `LIM OFF` on the cockpit status MFD):
+
+- `fcs/fbw-override` is set to 1 on the JSBSim `f16` model. This bypasses the F-16 FCS alpha limiter, the alpha elevator taper and the G-load PID.
+- `FlightModel._shape_pitch_command(limit_aoa_g=False)` skips the sim's G regulator, the 16 deg / 22 deg AoA caps and the 45 deg nose-up cut. The IAS authority scaling still applies.
+- The pitch-attitude fade (55 deg to 78 deg) still applies. Phase 2 later relaxes it for post-stall maneuvers.
+- G is not capped, so the jet can pull well past 9 G.
+- The HUD AoA is the true `aero/alpha-deg` wrapped to +/-180 deg, not clamped to 60 deg.
+- The override only acts airborne. On the ground the limiter stays on.

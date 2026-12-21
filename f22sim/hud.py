@@ -358,6 +358,8 @@ class Hud:
         autoland = str(info.get("autoland", "") or "")
         if autoland and autoland != "OFF":
             flags.append(f"AUTOLAND {autoland}")
+        if info.get("aoa_limit_off"):
+            flags.append("AOA LIMIT OFF")
         if state.gear_pos > 0.5:
             flags.append("GEAR")
         if info.get("gear_locked"):

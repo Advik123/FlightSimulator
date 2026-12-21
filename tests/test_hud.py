@@ -65,6 +65,14 @@ def test_annunciators_and_text(base):
     assert hud.annun.getText() == "GEAR  GEARS LOCKED"
 
 
+def test_aoa_limit_off_annunciator_and_true_aoa(base):
+    hud = Hud(base)
+    hud.update(sample(aoa_deg=72.0), {"aoa_limit_off": True})
+    assert "AOA LIMIT OFF" in hud.annun.getText()
+    hud.update(sample(aoa_deg=5.0), {})
+    assert "AOA LIMIT OFF" not in hud.annun.getText()
+
+
 def test_ladder_rolls_and_moves(base):
     hud = Hud(base)
     hud.update(sample(roll_deg=30, pitch_deg=0), {})

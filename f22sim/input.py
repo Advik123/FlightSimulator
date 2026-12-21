@@ -8,6 +8,7 @@ Q/E             yaw left/right
 [ / ] or Home/End  pitch trim down / up (a 1-G bias while autotrim is on)
 T               1-G autotrim toggle
 Y               roll (bank) hold toggle
+O               AoA limiter override toggle (default on; off shows "AOA LIMIT OFF")
 L               auto-land toggle (virtual runway along current heading)
 Shift / +       throttle up (held, ramps)
 Ctrl / -        throttle down (held, ramps)
@@ -104,6 +105,7 @@ class InputManager:
         self._rollhold_default = bool((cfg.get("flight", {}) or {}).get("roll_hold", True))
         self._rollhold = self._rollhold_default
         self._autoland = False
+        self._aoa_limit_off = False
         self._tune = dict(DEFAULTS)
         for key in DEFAULTS:
             if key in inp:
@@ -166,6 +168,7 @@ class InputManager:
             ("t", self.toggle_autotrim),
             ("y", self.toggle_rollhold),
             ("l", self.toggle_autoland),
+            ("o", self.toggle_aoa_limit),
             ("escape", self.request_quit),
         ):
             accept(key, handler)
@@ -215,6 +218,10 @@ class InputManager:
     def toggle_rollhold(self) -> None:
         """Toggle the roll (bank) hold."""
         self._rollhold = not self._rollhold
+
+    def toggle_aoa_limit(self) -> None:
+        """Toggle the AoA/G limiter override. Survives Reset, like a cockpit switch."""
+        self._aoa_limit_off = not self._aoa_limit_off
 
     def toggle_autoland(self) -> None:
         """Toggle virtual-runway auto-land along current heading."""
@@ -590,6 +597,7 @@ class InputManager:
             autotrim=self._autotrim,
             roll_hold=self._rollhold,
             autoland=self._autoland,
+            aoa_limit_off=self._aoa_limit_off,
             paused=self._paused,
             reset=reset,
         )

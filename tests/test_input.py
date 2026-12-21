@@ -273,3 +273,14 @@ def test_autotrim_config_default_off():
     mgr.base.events["t"]()
     mgr.reset_controls()
     assert mgr.poll(0.1).autotrim is False
+
+
+def test_aoa_limit_toggle_key_survives_reset():
+    mgr = make()
+    assert mgr.poll(0.1).aoa_limit_off is False
+    mgr.base.events["o"]()
+    assert mgr.poll(0.1).aoa_limit_off is True
+    mgr.reset_controls()
+    assert mgr.poll(0.1).aoa_limit_off is True
+    mgr.base.events["o"]()
+    assert mgr.poll(0.1).aoa_limit_off is False

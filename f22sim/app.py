@@ -368,6 +368,7 @@ class SimApp(ShowBase):
                 "autotrim": getattr(self.flight, "autotrim_status", "OFF"),
                 "rollhold": getattr(self.flight, "rollhold_status", "OFF"),
                 "autoland": getattr(self.flight, "autoland_status", "OFF"),
+                "aoa_limit_off": bool(getattr(self.flight, "aoa_limit_off", False)),
                 "gear_locked": bool(getattr(self.input, "gear_locked_notice", lambda: False)()),
                 "crash_reason": getattr(self.state, "crash_reason", ""),
                 "crash_details": getattr(self.state, "crash_details", ""),

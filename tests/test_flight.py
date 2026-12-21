@@ -566,3 +566,47 @@ def test_speedbrake_gear_down_caps_at_43_deg():
     s = _run(m, 3.0, ControlInputs(throttle=m.trim_throttle, gear_down=True, speedbrake=1.0))
     assert s.speedbrake == pytest.approx(43.0 / 60.0, abs=0.02)
 
+
+
+def _pull_peak_aoa(limit_off: bool, seconds: float = 4.0) -> tuple[float, float]:
+    """JSBSim f16, 350 kt at 15,000 ft, full aft stick: (peak AoA deg, peak G)."""
+    model = _make(terrain=lambda x, y: 0.0)
+    model.reset(*ORIGIN, 4572.0, 90.0, 350.0, False)
+    ctl = ControlInputs(throttle=model.trim_throttle, gear_down=False, pitch=1.0,
+                        aoa_limit_off=limit_off)
+    peak_aoa = peak_g = 0.0
+    for _ in range(int(seconds * 60)):
+        s = model.step(1 / 60, ctl)
+        peak_aoa = max(peak_aoa, s.aoa_deg)
+        peak_g = max(peak_g, s.g_load)
+    return peak_aoa, peak_g
+
+
+def test_aoa_limit_default_on_holds_alpha_below_25():
+    aoa, _ = _pull_peak_aoa(False)
+    assert aoa < 25.0
+
+
+def test_aoa_limit_off_exceeds_25_and_reports_true_aoa():
+    aoa, _ = _pull_peak_aoa(True)
+    assert aoa > 25.0
+
+
+def test_aoa_override_sets_fbw_flag_and_survives_reset():
+    model = _make(terrain=lambda x, y: 0.0)
+    model.reset(*ORIGIN, 4572.0, 90.0, 350.0, False)
+    ctl = ControlInputs(throttle=model.trim_throttle, gear_down=False, aoa_limit_off=True)
+    model.step(1 / 60, ctl)
+    assert model.aoa_limit_off
+    assert model._get("fcs/fbw-override") == 1.0
+    model.reset(*ORIGIN, 4572.0, 90.0, 350.0, False)
+    assert model._get("fcs/fbw-override") == 1.0
+    model.step(1 / 60, ControlInputs(throttle=model.trim_throttle, gear_down=False))
+    assert not model.aoa_limit_off
+    assert model._get("fcs/fbw-override") == 0.0
+
+
+def test_hud_aoa_not_clamped():
+    model = _make(terrain=lambda x, y: 0.0)
+    assert model._display_aoa_deg(95.0) == pytest.approx(95.0)
+    assert model._display_aoa_deg(-120.0) == pytest.approx(-120.0)

@@ -224,6 +224,7 @@ class FlightModel:
         self._crash_reason = ""
         self._crash_details = ""
         self._was_airborne = False
+        self._aoa_limit_off = False
         self._runway = self._load_runway_config(config)
         self._tune = dict(FLIGHT_TUNING_DEFAULTS)
         for key, default in FLIGHT_TUNING_DEFAULTS.items():
@@ -310,12 +311,14 @@ class FlightModel:
     def _read_vs_fpm(self) -> float:
         return _finite(self._get("velocities/h-dot-fps"), 0.0) * FPM_PER_FPS
 
+    @property
+    def aoa_limit_off(self) -> bool:
+        """True while the AoA/G limiter override is active (airborne only)."""
+        return self._aoa_limit_off
+
     def _display_aoa_deg(self, aoa: float) -> float:
-        """Keep HUD AoA readable while tumbling."""
-        wrapped = wrap_angle_deg(aoa)
-        if abs(wrapped) > 90.0:
-            wrapped = math.copysign(180.0 - abs(wrapped), wrapped)
-        return _clamp(wrapped, -60.0, 60.0)
+        """True ``aero/alpha-deg`` wrapped to (-180, 180]; post-stall values read as flown."""
+        return wrap_angle_deg(aoa)
 
     def _get(self, name: str, default: float = 0.0) -> float:
         if name in self._missing:
@@ -529,7 +532,7 @@ class FlightModel:
         gear = 1.0 if gear_down else 0.0
         f["gear/gear-cmd-norm"] = gear
         f["gear/gear-pos-norm"] = gear
-        self._set("fcs/fbw-override", 0.0)
+        self._set("fcs/fbw-override", 1.0 if self._aoa_limit_off else 0.0)
         f["propulsion/set-running"] = -1
         f["position/terrain-elevation-asl-ft"] = terrain_m / FT_TO_M
         f.run_ic()
@@ -810,8 +813,12 @@ class FlightModel:
             scale = min(hi, scale * t["slow_ias_boost_factor"])
         return scale
 
-    def _shape_pitch_command(self, pitch: float, ias_kts: float) -> float:
-        """Limit nose-up authority with speed, G, AoA, and extreme pitch attitude."""
+    def _shape_pitch_command(self, pitch: float, ias_kts: float, limit_aoa_g: bool = True) -> float:
+        """Limit nose-up authority with speed, G, AoA, and extreme pitch attitude.
+
+        ``limit_aoa_g=False`` (AOA LIMIT OFF) skips the G and AoA limits; the speed
+        scaling and the pitch-attitude fade still apply.
+        """
         p = _clamp(pitch, -1.0, 1.0)
         t_hs = self._tune
         scale = self._ias_authority_scale(ias_kts, "pitch")
@@ -821,18 +828,19 @@ class FlightModel:
         if p <= 0.0:
             return p
         t = self._tune
-        over = max(0.0, self._g_filt - t["g_limit_soft_g"])
-        p = min(p, _clamp(self._g_reg - t["g_reg_kp"] * over, 0.0, 1.0) * scale)
-        bs = t["max_commanded_g"] + t["g_backstop_offset_g"]
-        if self._g_filt > bs:
-            x = _clamp((self._g_filt - bs) / max(0.1, t["g_backstop_span_g"]), 0.0, 1.0)
-            p *= 1.0 - x * x
-        aoa = self._get("aero/alpha-deg")
-        if abs(wrap_angle_deg(aoa)) > 45.0:
-            return _clamp(p * 0.15, -1.0, 1.0)
-        if aoa > t["aoa_limit_soft_deg"]:
-            span = max(2.0, t["max_pitch_up_aoa_deg"] - t["aoa_limit_soft_deg"])
-            p *= _clamp((t["max_pitch_up_aoa_deg"] - aoa) / span, 0.0, 1.0)
+        if limit_aoa_g:
+            over = max(0.0, self._g_filt - t["g_limit_soft_g"])
+            p = min(p, _clamp(self._g_reg - t["g_reg_kp"] * over, 0.0, 1.0) * scale)
+            bs = t["max_commanded_g"] + t["g_backstop_offset_g"]
+            if self._g_filt > bs:
+                x = _clamp((self._g_filt - bs) / max(0.1, t["g_backstop_span_g"]), 0.0, 1.0)
+                p *= 1.0 - x * x
+            aoa = self._get("aero/alpha-deg")
+            if abs(wrap_angle_deg(aoa)) > 45.0:
+                return _clamp(p * 0.15, -1.0, 1.0)
+            if aoa > t["aoa_limit_soft_deg"]:
+                span = max(2.0, t["max_pitch_up_aoa_deg"] - t["aoa_limit_soft_deg"])
+                p *= _clamp((t["max_pitch_up_aoa_deg"] - aoa) / span, 0.0, 1.0)
         theta = self._get("attitude/theta-deg")
         if theta > t["high_pitch_attitude_soft_deg"]:
             span = max(5.0, t["high_pitch_attitude_hard_deg"] - t["high_pitch_attitude_soft_deg"])
@@ -1068,7 +1076,9 @@ class FlightModel:
         if self.autotrim_enabled:
             # Manual trim becomes a G-command bias in the autotrim loop, not a stick offset.
             stick = _clamp(stick - c.pitch_trim, -1.0, 1.0)
-        pitch_cmd = self._shape_pitch_command(stick, ias)
+        self._aoa_limit_off = bool(c.aoa_limit_off) and not state.on_ground
+        self._set("fcs/fbw-override", 1.0 if self._aoa_limit_off else 0.0)
+        pitch_cmd = self._shape_pitch_command(stick, ias, limit_aoa_g=not self._aoa_limit_off)
         if pitch_cmd < 0.0 and state.on_ground:
             pitch_cmd *= self._nose_squat_authority()
         if dt > 0.0:

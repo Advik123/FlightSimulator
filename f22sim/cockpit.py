@@ -737,7 +737,8 @@ class CockpitOverlay(DirectObject):
         st["TRIM"].set(f"{float(info.get('pitch_trim', 0.0) or 0.0):+.2f}")
         auto = str(info.get("autotrim", "") or "OFF")
         rh = str(info.get("rollhold", "") or "OFF")
-        st["AUTO"].set(f"A/T {auto} R/H {rh}")
+        lim_off = bool(info.get("aoa_limit_off", False))
+        st["AUTO"].set(f"A/T {auto} R/H {rh}" + (" LIM OFF" if lim_off else ""), AMBER if lim_off else WHITE)
 
     # ---------------------------------------------------------------------- update
     def update(self, state: AircraftState, info: Mapping[str, Any] | None = None) -> None:

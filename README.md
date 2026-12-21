@@ -133,6 +133,7 @@ All keys are optional; missing keys use defaults. See [`docs/DETAILS.md`](docs/D
 | `[` / `]` or `Home` / `End` | Pitch trim down / up (held, ramps). With autotrim on, this biases the held load factor instead of acting as a stick offset. |
 | `T` | Toggle 1-G pitch autotrim (default on) |
 | `Y` | Toggle roll (bank) hold (default on) |
+| `O` | AoA limiter override: default on; off bypasses the F-16 FCS alpha and G limiting and shows `AOA LIMIT OFF` (airborne only, see [FLIGHT_TUNING](docs/FLIGHT_TUNING.md#aoa-limiter-override-o)) |
 | `Shift` / `+` | Throttle up (held, ramps) |
 | `Ctrl` / `-` | Throttle down (held, ramps) |
 | `Tab` | Afterburner toggle |

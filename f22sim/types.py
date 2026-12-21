@@ -16,6 +16,7 @@ class ControlInputs:
     autotrim: bool | None = None   # 1-G autotrim on/off; None = use the flight model default
     roll_hold: bool | None = None  # bank-attitude hold on/off; None = use the flight model default
     autoland: bool | None = None   # virtual-runway auto-land; None = off
+    aoa_limit_off: bool = False    # True bypasses the AoA/G limiting ("AOA LIMIT OFF")
     paused: bool = False
     reset: bool = False     # one-shot
 
