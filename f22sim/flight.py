@@ -169,6 +169,7 @@ FLIGHT_TUNING_DEFAULTS: dict[str, float] = {
     "high_pitch_attitude_soft_deg": 55.0,
     "high_pitch_attitude_hard_deg": 78.0,
     "tvc_max_deg": 20.0,
+    "tvc_stick_deadband": 0.5,
     "tvc_rate_dps": 60.0,
     "tvc_full_authority_below_kts": 250.0,
     "tvc_zero_authority_above_kts": 500.0,
@@ -334,7 +335,8 @@ class FlightModel:
         """Slew the pitch nozzle toward the shaped stick command and push it to JSBSim.
 
         ``_tvc_pos`` is -1..1 with +1 = nose-up thrust deflection. The command is the
-        already-limited pitch command, so a centered stick returns the nozzle to zero,
+        already-limited pitch command beyond ``tvc_stick_deadband``, so normal pulls fly
+        exactly as before, a centered stick returns the nozzle to zero,
         and with the AoA limiter on the nozzle fades out together with the stick.
         The nozzle is locked at zero on the ground and while the gear is down or commanded down.
         """
@@ -342,7 +344,10 @@ class FlightModel:
             return
         t = self._tune
         locked = gear_cmd_down or self._last_state.on_ground or self._get("gear/gear-pos-norm") > 0.05
-        target = 0.0 if locked else _clamp(shaped_pitch, -1.0, 1.0) * self._tvc_authority(ias_kts)
+        cmd = _clamp(shaped_pitch, -1.0, 1.0)
+        db = _clamp(t["tvc_stick_deadband"], 0.0, 0.95)
+        cmd = math.copysign(max(0.0, abs(cmd) - db) / (1.0 - db), cmd)
+        target = 0.0 if locked else cmd * self._tvc_authority(ias_kts)
         max_step = math.radians(t["tvc_rate_dps"]) * max(0.0, dt) / max(1e-6, math.radians(t["tvc_max_deg"]))
         self._tvc_pos += _clamp(target - self._tvc_pos, -max_step, max_step)
         self._set("propulsion/engine/pitch-angle-rad", -self._tvc_pos * math.radians(t["tvc_max_deg"]))

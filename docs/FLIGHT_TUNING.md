@@ -75,6 +75,7 @@ Speed-dependent scaling runs in `FlightModel._apply_controls` before elevator/ai
 | `tvc` | true | Pitch thrust vectoring on the `f16` model (see below) |
 | `tvc_max_deg` | 20 | Nozzle deflection limit |
 | `tvc_rate_dps` | 60 | Nozzle slew rate |
+| `tvc_stick_deadband` | 0.5 | Shaped stick fraction below which the nozzle stays centered; above it the nozzle ramps to full deflection |
 | `tvc_full_authority_below_kts` / `tvc_zero_authority_above_kts` | 250 / 500 | IAS band where TVC authority fades from full to zero |
 
 ## Implementation notes
@@ -262,7 +263,7 @@ With the override off (`AOA LIMIT OFF` on the HUD, `LIM OFF` on the cockpit stat
 
 The stock JSBSim F-16 has no nozzle, so the sim drives one (`FlightModel._update_tvc`, `[flight] tvc`). It tilts the engine thrust vector through the JSBSim property `propulsion/engine/pitch-angle-rad`. The engine sits about 4.9 m aft of the CG, so the tilt gives a real pitch moment of thrust x arm x sin(deflection), and a small thrust component along the lift axis.
 
-- The nozzle command is the shaped pitch command, after the speed, G, AoA and attitude limits. A centered stick returns the nozzle to zero. With the AoA limiter on, the nozzle fades out as the limiter closes, and with the override off (`O`) it can pull the nose through the stall.
+- The nozzle command is the shaped pitch command (after the speed, G, AoA and attitude limits) beyond `tvc_stick_deadband`, so ordinary pulls are unchanged and only hard pulls use the nozzle. A centered stick returns the nozzle to zero. With the AoA limiter on, the nozzle fades out as the limiter closes, and with the override off (`O`) it can pull the nose through the stall.
 - Deflection is limited to `tvc_max_deg` and slewed at `tvc_rate_dps`.
 - Authority is full below `tvc_full_authority_below_kts` and fades to zero by `tvc_zero_authority_above_kts`.
 - The nozzle is locked at zero on the ground and while the gear is down or commanded down.
