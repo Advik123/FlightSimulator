@@ -232,7 +232,7 @@ FlightSimulator/
 │   ├── hud.py                  Green fighter HUD
 │   ├── model.py                glTF F-22 model loading and orientation checks
 │   ├── animation.py            Control-surface, nozzle, gear, and gear-door animation
-│   ├── nozzles.py              Cuts the game model's rectangular nozzles from the fuselage and tilts them
+│   ├── nozzles.py              Cuts the game model's nozzle flaps from the fuselage; vectors and opens them
 │   ├── terrain.py              Flat placeholder terrain behind a Terrain interface
 │   ├── geo.py                  Lat/lon to local tangent-plane coordinates
 │   ├── attitude.py             JSBSim attitude to Panda3D orientation

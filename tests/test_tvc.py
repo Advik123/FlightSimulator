@@ -38,7 +38,7 @@ def test_full_back_stick_deflects_nozzle_20_deg_nose_up_moment():
     model = _airborne()
     ctl = _ctl(model, 1.0, ab=True)
     state = None
-    for _ in range(30):
+    for _ in range(33):
         state = model.step(1 / 60, ctl)
     assert state.nozzle_pitch > 0.9
     # JSBSim: positive engine pitch angle is nose-down, so nose-up nozzle is negative.
@@ -82,7 +82,7 @@ def test_centered_stick_returns_nozzle_to_zero():
 def test_nozzle_rate_limited_not_a_spike():
     model = _airborne()
     first = model.step(1 / 60, _ctl(model, 1.0))
-    assert 0.0 < first.nozzle_pitch <= 60.0 / MAX_NOZZLE_DEG / 60 * 1.5
+    assert 0.0 < first.nozzle_pitch <= 40.0 / MAX_NOZZLE_DEG / 60 * 1.5
 
 
 def test_state_nozzle_equals_real_nozzle_through_sustained_pull():

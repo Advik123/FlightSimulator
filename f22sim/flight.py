@@ -145,7 +145,7 @@ _MODEL_PROFILES: dict[str, _ModelProfile] = {
 
 FLIGHT_TUNING_DEFAULTS: dict[str, float] = {
     "tvc_max_deg": 20.0,
-    "tvc_rate_dps": 60.0,
+    "tvc_rate_dps": 40.0,
     "tvc_stick_deadband": 0.3,
     "tvc_ias_fade_start_kts": 350.0,
     "tvc_ias_fade_end_kts": 500.0,

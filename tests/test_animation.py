@@ -239,26 +239,49 @@ def _bounds(node):
     return (lo.y, lo.z), (hi.y, hi.z)
 
 
+FLAPS = ["Nozzle_Lower_L", "Nozzle_Lower_R", "Nozzle_Upper_L", "Nozzle_Upper_R"]
+
+
+def _settle(anim, seconds=2.0, **kwargs):
+    afterburner = kwargs.pop("afterburner", False)
+    for _ in range(int(seconds * 60)):
+        anim.apply(AircraftState(gear_pos=1.0, **kwargs), 1 / 60, afterburner=afterburner)
+    return {name: _vertices(node) for name, node in anim.nozzles.nodes.items()}
+
+
 @pytest.mark.parametrize("command", [1.0, -1.0, 0.5])
-def test_game_model_rectangular_nozzles_tilt_with_the_command(game_rig, command):
-    """+1 (nose up) lifts the aft lips of both nozzles; the root stays attached to the fuselage."""
-    wrapper, anim = game_rig
-    anim.apply(AircraftState(gear_pos=1.0), 0.016)
-    rest = {name: _vertices(node) for name, node in anim.nozzles.nodes.items()}
-    for _ in range(120):
-        anim.apply(AircraftState(nozzle_pitch=command, gear_pos=1.0), 1 / 60)
-    assert sorted(rest) == ["Nozzle_Body_L", "Nozzle_Body_R"]
-    for name, node in anim.nozzles.nodes.items():
-        moved = _vertices(node)
-        aft_lip = rest[name][:, 1] < -7.5
-        lift = (moved[aft_lip, 2] - rest[name][aft_lip, 2]).mean()
-        assert lift * command > 0.0 and abs(lift) > 0.3 * abs(command), (name, lift)
+def test_game_model_nozzle_flaps_vector_with_the_command(game_rig, command):
+    """+1 (nose up) lifts the aft lips of all four flaps; their roots stay on the fuselage."""
+    _, anim = game_rig
+    rest = _settle(anim)
+    moved = _settle(anim, nozzle_pitch=command)
+    assert sorted(rest) == FLAPS
+    for name in FLAPS:
+        aft_lip = rest[name][:, 1] < -7.2
+        lift = (moved[name][aft_lip, 2] - rest[name][aft_lip, 2]).mean()
+        assert lift * command > 0.0 and abs(lift) > 0.2 * abs(command), (name, lift)
         root = rest[name][:, 1] >= -6.52
-        assert root.any() and np.allclose(moved[root], rest[name][root])
-    for _ in range(120):
-        anim.apply(AircraftState(gear_pos=1.0), 1 / 60)
-    for name, node in anim.nozzles.nodes.items():
-        assert np.allclose(_vertices(node), rest[name], atol=1e-4)
+        assert root.any() and np.allclose(moved[name][root], rest[name][root])
+    back = _settle(anim)
+    for name in FLAPS:
+        assert np.allclose(back[name], rest[name], atol=1e-4)
+
+
+def test_nozzle_flaps_spread_in_afterburner(game_rig):
+    _, anim = game_rig
+    rest = _settle(anim)
+    opened = _settle(anim, afterburner=True)
+    for name in FLAPS:
+        aft_lip = rest[name][:, 1] < -7.2
+        lift = (opened[name][aft_lip, 2] - rest[name][aft_lip, 2]).mean()
+        assert lift > 0.05 if "Upper" in name else lift < -0.05, (name, lift)
+
+
+def test_tail_structure_beside_the_nozzles_stays_still(game_rig):
+    _, anim = game_rig
+    _settle(anim, nozzle_pitch=1.0)
+    ang, _ = local_rotation(anim.parts["Nozzle_Pitch"])
+    assert abs(ang) < 0.1
 
 
 def test_nozzle_cut_keeps_every_fuselage_triangle(game_rig, base):
