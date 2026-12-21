@@ -68,6 +68,15 @@ Speed-dependent scaling runs in `FlightModel._apply_controls` before elevator/ai
 | `g_filter_tau_s` | 0.08 | Time constant (s) of the low-pass filter on G used by the limiter |
 | `g_reg_ki` / `g_reg_kp` | 0.5 / 0.4 | Integral (per G per s) and proportional (per G) gains of the cap on nose-up command, as a fraction of full-stick authority |
 | `g_backstop_offset_g` / `g_backstop_span_g` | 0.2 / 0.6 | Fast transient backstop: starts at `max_commanded_g` + offset and fades the command to zero over span |
+| `tvc_max_deg` | 20 | Pitch nozzle travel in degrees (max 20, the drawn travel); `0` disables thrust vectoring |
+| `tvc_rate_dps` | 60 | Nozzle actuator rate |
+| `tvc_stick_deadband` | 0.3 | Shaped pitch command below this leaves the nozzle centred, so ordinary pulls (about 2 G at 250 kt) fly exactly as without TVC; above it the nozzle ramps to full travel at full stick |
+| `tvc_ias_fade_start_kts` / `tvc_ias_fade_end_kts` | 350 / 500 | Nozzle authority fades to zero over this IAS band (aero authority is plentiful there) |
+| `tvc_g_fade_start_g` / `tvc_g_fade_end_g` | 5.0 / 7.5 | Nozzle fades to zero as filtered \|G\| rises, so the 9 G limiter behaviour is untouched |
+
+## Pitch thrust vectoring
+
+The nozzle target is the shaped pitch command (after the speed, G, AoA and attitude limiters), minus the deadband, faded by speed and G, and zero on the ground and under auto-land. It is slewed at `tvc_rate_dps` and written to JSBSim's `propulsion/engine/pitch-angle-rad` (the F-16 `direct` thruster sits about 16 ft aft of the CG, so this is a real `T*sin(delta)` pitch moment and a small axial thrust loss). The same slewed value is `AircraftState.nozzle_pitch`, so the drawn `Nozzle_Pitch` follows the real nozzle. Flight dynamics remain the JSBSim F-16.
 | `max_pitch_up_aoa_deg` | 22 | AoA where nose-up command fades to zero |
 | `aoa_limit_soft_deg` | 16 | Start AoA limiting |
 | `high_pitch_attitude_soft_deg` | 55 | Start pitch-attitude limiting |

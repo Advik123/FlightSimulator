@@ -207,3 +207,15 @@ def test_game_model_registers_16_parts_and_gear_cycles(base):
         if "Gear" in n:
             assert local_rotation(anim.parts[n])[0] == pytest.approx(0.0, abs=0.1), n
     wrapper.removeNode()
+
+
+def test_drawn_nozzle_follows_real_nozzle_through_sustained_input(rig):
+    """The drawn hinge tracks AircraftState.nozzle_pitch (= the real nozzle), not just a spike."""
+    _, anim = rig
+    anim.apply(AircraftState(gear_pos=1.0), 0.016)
+    for target in (1.0, 0.6, -0.5, 0.0):
+        state = AircraftState(nozzle_pitch=target, gear_pos=1.0)
+        for _ in range(120):   # 2 s sustained at 60 Hz
+            anim.apply(state, 1 / 60)
+        ang, _ = local_rotation(anim.parts["Nozzle_Pitch"])
+        assert ang == pytest.approx(target * animation.MAX_NOZZLE_DEG, abs=0.1)

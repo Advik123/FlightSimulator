@@ -278,7 +278,7 @@ These items are **not implemented on `main`** yet (the cockpit view, 1-G autotri
 - **Realistic terrain rework**: replace the flat placeholder with detailed terrain and environment (`data/nellis_dem.tif` is kept for this).
 - **Dedicated F-22 propulsion model**: replace the stock F-16 engine with F-22-class propulsion for authentic performance, including Mach 2.25 top speed and supercruise.
 - **Custom F-22 flight model and fly-by-wire control laws**, validated against real data.
-- **2D pitch thrust vectoring** physics (nozzles are currently animated visually only) and high-AoA maneuvers such as the Cobra.
+- **High-AoA maneuvers** such as the Cobra, built on the pitch thrust vectoring that is now in (stick-tied ±20° nozzles that add a real pitch moment; see `docs/FLIGHT_TUNING.md`).
 - **High-alpha flight behavior**: pitching the nose up while maintaining level flight path.
 - **Functional weapons and radar**: live radar contacts and weapons systems (the cockpit tactical display and stores list are currently visual only).
 - **Enemy AI dogfights**, including **TCAS** traffic display on the HUD with climb/descend advisories.
